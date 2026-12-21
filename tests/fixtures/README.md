@@ -68,9 +68,9 @@ is a zero-padded three-digit number, and `slug` is the first six words of the
 expected message, lowercased, where a word is a run of the characters `a`-`z`
 and `0`-`9`, joined with `_`. Cases 001-111 came from the Go `TestErrors`
 table, and `NNN` is the 1-based row number in that table as of commit 1df7790.
-Row 082 is missing: its message lists font IDs in random order, so it is
-`TestUnknownFontIDError` in `parser/parser_test.go`. Cases 112 and up were
-added later; name a new case with the next unused number.
+Case 082 was added later in that row's place, once the font IDs in its message
+were sorted. Cases 112 and up were added later; name a new case with the next
+unused number.
 
 ### Files
 
@@ -89,8 +89,10 @@ added later; name a new case with the next unused number.
   server's lint mode, which suppresses font config errors):
   - The command config is `{"autovar_commands": {"specialvar":
     {"var_name_arg_position": 2}}}`, in the format of `command_config.json`.
-  - The font config is `font_config.json` at the repository root. No current
-    case's expected error depends on its contents.
+  - The font config is `font_config.json` at the repository root. Only case
+    082 depends on its contents: its message lists the keys of `fonts`,
+    sorted, so adding, removing or renaming a font changes that case's
+    `expected_error.txt`.
   - No default font ID, no max line length (so each font's own applies), and
     no compile switches.
 - Parsing must fail. Parsing successfully fails the case.
@@ -123,11 +125,9 @@ added later; name a new case with the next unused number.
 Cases 112 and 113 put a 2-byte and a 4-byte character before the error, so
 the byte and code point columns differ.
 
-The values are what the Go parser reports, quirks included. In case 010,
-`char_end` is 0 but `utf8_char_end` is 1: after a newline the lexer resets
-the byte column to the size of the next character (0 at end of input) but the
-code point column to 1. This applies to any error ending at end of input
-after a trailing newline.
+The values are what the Go parser reports, quirks included. An error that
+ends at end of input after a trailing newline ends on the line after that
+newline, at column 0 in both columns (case 010).
 
 ### Editing fixtures
 

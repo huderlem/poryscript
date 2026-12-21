@@ -5,7 +5,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-- Nothing, yet.
+### Fixed
+- Fix bug where positions at the very end of a file that ends with a newline reported a UTF-8 character position of `1` instead of `0` (affects positions reported to the language server).
+- Fix bug where the list of valid fontIDs in the "unknown fontID" error message was printed in random order.
 
 ## [3.6.1] - 2026-05-31
 ### Fixed

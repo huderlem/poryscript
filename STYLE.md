@@ -107,7 +107,7 @@ for (int i = 0; i < int(line.size()); i += size) {
 |---|---|---|
 | `[]T` | `std::vector<T>` | `append(xs, ys...)` is `xs.insert(xs.end(), ys.begin(), ys.end())`. For move-only elements, use a `for` loop with `std::move`. |
 | `xs[a:b]` | `std::vector<T>(xs.begin() + a, xs.begin() + b)` | A copy. None of the Go code writes through a slice alias. |
-| `map[K]V` | `std::map<K, V>` | Ordered and deterministic. Where Go's output followed random map order (the valid fontIDs list in `FormatText`), add a comment saying C++ sorts it. |
+| `map[K]V` | `std::map<K, V>` | Ordered and deterministic. Iteration is in byte order, the same order as Go's `sort.Strings`, so where Go collects and sorts map keys (the valid fontIDs list in `FormatText`) a plain loop over the map gives the same result. |
 | `map[K]struct{}` | `std::set<K>` | |
 | struct map key (`textKey`) | a `std::pair` alias, commented with the field names | Keys need `operator<`, and we don't overload operators. |
 | `v, ok := m[k]` | `if (auto it = m.find(k); it != m.end())` | For existence only, use `m.count(k) > 0`. A key known to be present is read with `m.at(k)`. |

@@ -54,8 +54,9 @@ The Go packages stay where they are until unit 7.1.
 | 0.1 | `STYLE.md`: C++ conventions for this codebase | done |
 | 0.2 | Extract the emitter test cases into `tests/fixtures/emitter/`; a Go fixture runner reads them from files | done |
 | 0.3 | Extract the parser's `TestErrors` cases (input, expected message, line and column positions) into `tests/fixtures/parse_errors/` | done |
-| 0.4 | Two Go fixes so the port does not copy quirks: the end-of-input UTF-8 column, and sorting the font ID list in the "unknown fontID" message (that case then becomes a fixture) | todo |
-| 0.5 | Differential-test script: run two poryscript binaries over a directory of `.pory` files and diff outputs. The reference is the released 3.6.1 binary, not a local Go build | todo |
+| 0.4 | Two Go fixes so the port does not copy quirks: the end-of-input UTF-8 column, and sorting the font ID list in the "unknown fontID" message (that case then becomes a fixture) | done |
+| 0.5 | Two more Go lexer fixes: the end column of raw strings, and of numbers starting with `0` | todo |
+| 0.6 | Differential-test script: run two poryscript binaries over a directory of `.pory` files and diff outputs. The reference is the released 3.6.1 binary, not a local Go build. It only compares output for valid programs, so the unit 0.4 and 0.5 fixes (error text and columns) do not show up | todo |
 
 ### Phase 1 — Core port (poryscript)
 
@@ -130,13 +131,15 @@ The Go packages stay where they are until unit 7.1.
   carries generated tables matching the Go version used for releases.
 - **`strconv.ParseInt` base-0 rules** (`0435` octal, `09` an error) and its
   user-visible error text.
-- **Unordered output**: the "valid fontIDs" message prints in random order in
-  Go and sorted in C++.
 - **OS error text** (`open x: no such file or directory`) will not match.
 - **UTF-8 columns count code points**, not bytes and not UTF-16 units. pls
   passes them to the editor as LSP character offsets, which are UTF-16 by
   default; that mismatch for characters outside the BMP exists today and the
   port must not change it by accident.
+- **Lexer oddities the port reproduces on purpose**: the invalid-UTF-8 error
+  reports the wrong line and column after a newline; a valid U+FFFD character
+  is rejected as invalid UTF-8; a NUL byte is treated as end of input but
+  lexing continues past it; a lone `\r` is whitespace but not a line break.
 - **Regexes in pls**: Go uses RE2 syntax; `std::regex` differs. The pattern
   compiled from a variable in `parse/token.go` needs tracing before 5.2.
 
@@ -163,3 +166,4 @@ The Go packages stay where they are until unit 7.1.
 | 2026-12-21 | Fixtures are marked `-text` so git never changes their bytes; comparisons are byte-exact. |
 | 2026-12-21 | Parse-error fixtures assert the UTF-8 columns and the full error text, which the old Go table declared but never compared. Values come from real parser output. |
 | 2026-12-21 | Fix the end-of-input UTF-8 column and the random font ID list order in Go before the port (unit 0.4), rather than reproducing them in C++. |
+| 2026-12-21 | Fix the raw-string and leading-zero number end columns in Go (unit 0.5). The other lexer oddities found in review are kept and reproduced by the port. |

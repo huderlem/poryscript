@@ -1374,40 +1374,6 @@ script Test {
 	testSwitchCase(t, switchStmt.Cases[2], "6", 1)
 }
 
-// The unknown fontID error is tested here rather than in
-// tests/fixtures/parse_errors because its message lists the valid font IDs in
-// Go map order, which is random, so the message can only match a regex.
-func TestUnknownFontIDError(t *testing.T) {
-	input := `
-text Foo {
-	format("Hi", "invalidFontID")
-}`
-	l := lexer.New(input)
-	p := New(l, CommandConfig{
-		AutoVarCommands: map[string]AutoVarCommand{
-			"specialvar": {VarNameArgPosition: &two},
-		},
-	}, "../font_config.json", "", 0, nil)
-	_, err := p.ParseProgram()
-	if err == nil {
-		t.Fatal("expected an unknown fontID error, but no error occurred")
-	}
-	parseErr, ok := err.(ParseError)
-	if !ok {
-		t.Fatalf("expected a ParseError, but got %T '%s'", err, err.Error())
-	}
-	got := []int{parseErr.LineNumberStart, parseErr.LineNumberEnd, parseErr.CharStart, parseErr.CharEnd, parseErr.Utf8CharStart, parseErr.Utf8CharEnd}
-	expected := []int{3, 3, 14, 29, 14, 29}
-	if fmt.Sprint(got) != fmt.Sprint(expected) {
-		t.Errorf("line_start, line_end, char_start, char_end, utf8_char_start, utf8_char_end: expected %v, got %v", expected, got)
-	}
-	// font_config.json has two fonts, so there are two possible orders.
-	pattern := `^unknown fontID 'invalidFontID' used in format\(\)\. List of valid fontIDs are '\[(1_latin_rse 1_latin_frlg|1_latin_frlg 1_latin_rse)\]'$`
-	if matched, _ := regexp.MatchString(pattern, parseErr.Message); !matched {
-		t.Errorf("message: expected to match %s, got '%s'", pattern, parseErr.Message)
-	}
-}
-
 // The parse error test cases live in tests/fixtures/parse_errors, one
 // directory per case, so that the Go and C++ implementations are checked
 // against the same files. See tests/fixtures/README.md for the layout.

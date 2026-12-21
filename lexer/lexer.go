@@ -54,7 +54,11 @@ func (l *Lexer) readChar() {
 		l.prevCharNumber = 0
 		l.prevUtf8CharNumber = 0
 		l.charNumber = charSize
-		l.utf8CharNumber = 1
+		// Count the character just read, unless this is the end of the input.
+		l.utf8CharNumber = 0
+		if charSize > 0 {
+			l.utf8CharNumber = 1
+		}
 	}
 }
 

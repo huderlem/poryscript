@@ -202,6 +202,78 @@ func TestNextToken(t *testing.T) {
 	}
 }
 
+func TestEOFPosition(t *testing.T) {
+	tests := []struct {
+		name                  string
+		input                 string
+		expectedLine          int
+		expectedCharIndex     int
+		expectedUtf8CharIndex int
+	}{
+		{"empty input", "", 1, 0, 0},
+		{"no trailing newline", "sée", 1, 4, 3},
+		{"trailing newline", "sée\n", 2, 0, 0},
+		{"trailing CRLF", "sée\r\n", 2, 0, 0},
+		{"only newlines", "\n\n", 3, 0, 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := New(tt.input)
+			tok := l.NextToken()
+			for tok.Type != token.EOF {
+				tok = l.NextToken()
+			}
+
+			if tok.LineNumber != tt.expectedLine || tok.EndLineNumber != tt.expectedLine {
+				t.Errorf("line numbers wrong. Expected=%d, Got=%d-%d", tt.expectedLine, tok.LineNumber, tok.EndLineNumber)
+			}
+			if tok.StartCharIndex != tt.expectedCharIndex || tok.EndCharIndex != tt.expectedCharIndex {
+				t.Errorf("char indexes wrong. Expected=%d, Got=%d-%d", tt.expectedCharIndex, tok.StartCharIndex, tok.EndCharIndex)
+			}
+			if tok.StartUtf8CharIndex != tt.expectedUtf8CharIndex || tok.EndUtf8CharIndex != tt.expectedUtf8CharIndex {
+				t.Errorf("utf-8 char indexes wrong. Expected=%d, Got=%d-%d", tt.expectedUtf8CharIndex, tok.StartUtf8CharIndex, tok.EndUtf8CharIndex)
+			}
+		})
+	}
+}
+
+// An unterminated string that runs to the end of the input ends where the
+// EOF token starts.
+func TestUnterminatedStringEndPosition(t *testing.T) {
+	tests := []struct {
+		name                string
+		input               string
+		expectedType        token.Type
+		expectedLineEnd     int
+		expectedCharEnd     int
+		expectedUtf8CharEnd int
+	}{
+		{"string", "\"sée\n", token.STRING, 2, 0, 0},
+		{"raw string", "`sée\n", token.RAWSTRING, 2, 0, 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := New(tt.input)
+			tok := l.NextToken()
+
+			if tok.Type != tt.expectedType {
+				t.Errorf("tokenType wrong. Expected=%q, Got=%q", tt.expectedType, tok.Type)
+			}
+			if tok.EndLineNumber != tt.expectedLineEnd {
+				t.Errorf("line end number wrong. Expected=%d, Got=%d", tt.expectedLineEnd, tok.EndLineNumber)
+			}
+			if tok.EndCharIndex != tt.expectedCharEnd {
+				t.Errorf("char end number wrong. Expected=%d, Got=%d", tt.expectedCharEnd, tok.EndCharIndex)
+			}
+			if tok.EndUtf8CharIndex != tt.expectedUtf8CharEnd {
+				t.Errorf("utf-8 char end number wrong. Expected=%d, Got=%d", tt.expectedUtf8CharEnd, tok.EndUtf8CharIndex)
+			}
+		})
+	}
+}
+
 func TestMultiLineString(t *testing.T) {
 	tests := []struct {
 		name            string

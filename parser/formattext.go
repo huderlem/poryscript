@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/ioutil"
 	"regexp"
+	"sort"
 	"strings"
 )
 
@@ -384,6 +385,8 @@ func (fc *FontConfig) FormatText(text string, maxWidth int, cursorOverlapWidth i
 			validFontIDs[i] = k
 			i++
 		}
+		// Sort, so that the message doesn't depend on map iteration order.
+		sort.Strings(validFontIDs)
 		return "", fmt.Errorf("unknown fontID '%s' used in format(). List of valid fontIDs are '%s'", fontID, validFontIDs)
 	}
 

@@ -1,0 +1,7 @@
+message=unknown fontID 'invalidFontID' used in format(). List of valid fontIDs are '[1_latin_frlg 1_latin_rse]'
+line_start=3
+line_end=3
+char_start=14
+char_end=29
+utf8_char_start=14
+utf8_char_end=29
