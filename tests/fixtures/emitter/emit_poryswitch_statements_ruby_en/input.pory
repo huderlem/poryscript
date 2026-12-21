@@ -1,0 +1,79 @@
+
+mapscripts MapScripts {
+	MAP_SCRIPT_ON_FRAME_TABLE [
+		VAR_TEMP_0, 0: MyNewCity_OnFrame_0
+		VAR_TEMP_0, 1 {
+			lock
+			msgbox("This script is inlined.")
+			poryswitch(GAME_VERSION) {
+				RUBY {
+					setvar(VAR_TEMP_0, 2)
+					msgbox("ruby")
+					msgbox("ruby 2")
+					applymovement(0, moves(walk_up * 2))
+				}
+				SAPPHIRE {
+					setvar(VAR_TEMP_0, 5)
+					msgbox("sapphire")
+				}
+				_:
+			}
+			release
+		}
+	]
+}
+
+script MyScript {
+	lock
+	poryswitch(GAME_VERSION) {
+		RUBY: msgbox("This is Ruby")
+		SAPPHIRE {
+			if (flag(FLAG_TEST)) {
+				poryswitch(LANG) {
+					DE: msgbox("Das ist Sapphire")
+					EN {
+						msgbox(format(ascii"This is Sapphire"))
+						applymovement(0, moves(walk_left face_up))
+					}
+				}
+			}
+			applymovement(0, moves(walk_down * 2, face_left))
+			msgbox("Another sapphire message")
+		}
+		_:
+	}
+	release
+}
+
+text MyText {
+	poryswitch(LANG) {
+		DE: ascii"Deutsch"
+		EN { "English" }
+		_: "fallback"
+	}
+}
+
+movement MyMovement {
+	face_up
+	poryswitch(GAME_VERSION) {
+		RUBY: face_ruby
+		SAPPHIRE: face_sapphire * 2
+		_: face_fallback
+	}
+	face_down
+}
+
+mart MyMart {
+	ITEM_FOO
+	poryswitch(GAME_VERSION) {
+		RUBY: ITEM_RUBY
+		SAPPHIRE {
+			ITEM_SAPPHIRE
+			ITEM_BAR
+			ITEM_NONE
+			ITEM_OMITTED
+		}
+		_: ITEM_FALLBACK
+	}
+	ITEM_LAST
+}

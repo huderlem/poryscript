@@ -1,0 +1,22 @@
+
+script MyScript {
+	switch (var(VAR_1)) {
+		case 1:
+			foo
+		default:
+	}
+	second
+    if (flag(FLAG_1)) {
+        while (flag(FLAG_2)) {
+            loopstart
+            switch (var(VAR_2)) {
+            case 1:
+            case 2:
+            case 3:
+            }
+        }
+    }
+    switch (var(VAR_3)) {
+        case 1:
+    }
+}

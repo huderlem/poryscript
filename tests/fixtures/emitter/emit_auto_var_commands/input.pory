@@ -1,0 +1,16 @@
+
+script MyScript {
+	if (getpartysize == 3) {
+		first
+	} elif (!(specialvar(VAR_SPECIAL, DoThing) || dotext("Wow, text!"))) {
+		second
+	}
+	switch (getpartysize) {
+		case 2:
+			third
+	}
+	switch (specialvar(VAR_SPECIAL, DoOtherThing, "with text")) {
+		case 4:
+			fourth
+	}
+}

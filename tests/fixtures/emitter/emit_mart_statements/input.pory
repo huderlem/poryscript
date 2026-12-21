@@ -1,0 +1,17 @@
+
+script ScriptWithPokemart {
+	lock
+	message("Welcome to my store.")
+	waitmessage
+	pokemart(SomeMartItems)
+	msgbox("Come again soon.")
+	release
+}
+
+mart(global) SomeMartItems {
+	ITEM_LAVA_COOKIE
+	ITEM_MOOMOO_MILK
+	ITEM_RARE_CANDY
+	ITEM_LEMONADE
+	ITEM_BERRY_JUICE
+}

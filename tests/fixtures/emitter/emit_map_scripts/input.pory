@@ -1,0 +1,45 @@
+
+const STATE = 1
+const SANDSTORM = 3
+const FOO_CASE = 1
+mapscripts PetalburgCity_MapScripts {
+    MAP_SCRIPT_ON_RESUME: PetalburgCity_MapScripts_OnResume
+    MAP_SCRIPT_ON_TRANSITION {
+        random(4)
+        switch (var(VAR_RESULT)) {
+            case 0: setweather(WEATHER_ASH)
+            case 1: setweather(WEATHER_RAIN_HEAVY)
+            case 2: setweather(WEATHER_DROUGHT)
+            case SANDSTORM: setweather(WEATHER_SANDSTORM)
+        }
+    }
+    MAP_SCRIPT_ON_FRAME_TABLE [
+        VAR_TEMP_0, 0 {
+            lockall
+            applymovement(EVENT_OBJ_ID_PLAYER, moves(
+				walk_left
+				walk_right
+				walk_left
+				walk_right
+			))
+	        waitmovement(0)
+            setvar(VAR_TEMP_0, STATE)
+            releaseall
+        }
+        VAR_TEMP_0, FOO_CASE {
+            lock
+            msgbox(format("Haha it worked! This should make writing map scripts much easier."))
+            setvar(VAR_TEMP_0, 2)
+            release
+        }
+        VAR_TEMP_0, 2: PetalburgCity_MapScripts_OnResume
+    ]
+}
+
+script PetalburgCity_MapScripts_OnResume {
+    lock
+    if (flag(FLAG_1)) {
+        setvar(VAR_TEMP_1, 1)
+    }
+    release
+}

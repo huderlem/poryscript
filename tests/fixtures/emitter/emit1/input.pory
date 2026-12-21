@@ -1,0 +1,63 @@
+
+const VAR_TIME = VAR_0x8002
+const HOURS_TO_ADVANCE=5
+
+script Route29_EventScript_WaitingMan {
+	lock
+	faceplayer
+	# Display message based on time of day.
+	gettime
+	if (var(VAR_TIME) == TIME_NIGHT) {
+		msgbox(ascii"I'm waiting for POKéMON that appear\n" // this is a trailing comment
+				"only in the morning.")
+	} else {
+		msgbox("I'm waiting for POKéMON that appear\n"
+				"only at night.")
+	}
+	# Wait for morning.
+	while (var(VAR_TIME) == TIME_NIGHT) {
+		advancetime(HOURS_TO_ADVANCE)
+		gettime
+	}
+	release
+}
+
+script(local) Route29_EventScript_Dude {
+	lock
+	faceplayer
+	if (flag(FLAG_LEARNED_TO_CATCH_POKEMON)) {
+		msgbox(Route29_Text_PokemonInTheGrass)
+	} elif (!flag(FLAG_GAVE_MYSTERY_EGG_TO_ELM)) {
+		msgbox(Route29_Text_PokemonInTheGrass)
+	} else {
+		msgbox("Huh? You want me to show you how\nto catch POKéMON?$", MSGBOX_YESNO)
+		if (!var(VAR_RESULT)) {
+			msgbox(Route29_Text_Dude_CatchingTutRejected)
+		} else {
+			# Teach the player how to catch.
+			closemessage
+			special(StartDudeTutorialBattle)
+			waitstate
+			lock
+			msgbox("That's how you do it.\p"
+					"If you weaken them first, POKéMON\n"
+					"are easier to catch.$")
+			setflag(FLAG_LEARNED_TO_CATCH_POKEMON)
+		}
+	}
+	release
+}
+
+raw `
+Route29_Text_PokemonInTheGrass:
+	.string "POKéMON hide in the grass.\n"
+	.string "Who knows when they'll pop out…$"
+`
+
+raw `
+Route29_Text_Dude_CatchingTutRejected:
+	.string "Oh.\n"
+	.string "Fine, then.\p"
+	.string "Anyway, if you want to catch\n"
+	.string "POKéMON, you have to walk a lot.$"
+`

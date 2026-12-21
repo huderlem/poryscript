@@ -1,0 +1,22 @@
+script ScriptWithLabels {
+	lock
+	message("We don't sell much here.")
+	waitmessage
+MyLabel:
+	do {
+MyLabel2:
+		dothing()
+MyLabel7:
+		if (var(VAR_TEST) == 5) {
+			MyLabel6:
+			foo()
+			MyLabel8:
+		}
+MyLabel3(global):
+	} while (flag(FLAG_TEMP))
+MyLabel4:
+	pokemart(EarlyTerminatedMartItems)
+	msgbox("Come again soon.")
+	release
+MyLabel5:
+}

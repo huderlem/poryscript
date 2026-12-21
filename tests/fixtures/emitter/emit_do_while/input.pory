@@ -1,0 +1,16 @@
+
+const QUESTION_FLAG = FLAG_1
+script(global) Route29_EventScript_WaitingMan {
+	lock
+	faceplayer
+	# Force player to answer "Yes" to NPC question.
+	msgbox("Do you agree to the quest?", MSGBOX_YESNO)
+	do {
+		if (!flag(QUESTION_FLAG)) {
+			msgbox("...How about now?", MSGBOX_YESNO)
+		} else {
+			special(OtherThing)
+		}
+	} while (var(VAR_RESULT))
+	release
+}

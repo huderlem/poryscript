@@ -1,0 +1,34 @@
+
+script MyScript {
+	while (var(VAR_2) == 2) {
+		switch (var(VAR_1)) {
+			case 6:
+			default:
+			case 5: messagedefault()
+			case 0:
+				if (flag(FLAG_1) == true) {
+					delay(5)
+				}
+				message0()
+			case 72:
+				switch (var(VAR_5)) {
+					case 434:
+					case 2:
+						secondfirst()
+						if (((!flag(FLAG_TEMP_1)))) {
+							break
+						}
+						foo()
+					default:
+						seconddefault()
+						continue
+				}
+			case 1:
+			case 2:
+				message1()
+				messagedefault()
+		}
+		afterswitch()
+	}
+	release
+}

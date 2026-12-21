@@ -52,14 +52,15 @@ The Go packages stay where they are until unit 7.1.
 | Unit | Scope | Status |
 |---|---|---|
 | 0.1 | `STYLE.md`: C++ conventions for this codebase | done |
-| 0.2 | Extract emitter and formattext test cases into `tests/fixtures/`; Go tests read them from files | in review |
-| 0.3 | Differential-test script: run two poryscript binaries over a directory of `.pory` files and diff outputs. The reference is the released 3.6.1 binary, not a local Go build | todo |
+| 0.2 | Extract the emitter test cases into `tests/fixtures/emitter/`; a Go fixture runner reads them from files | done |
+| 0.3 | Extract the parser's `TestErrors` cases (input, expected message, line and column positions) into `tests/fixtures/parse_errors/` | todo |
+| 0.4 | Differential-test script: run two poryscript binaries over a directory of `.pory` files and diff outputs. The reference is the released 3.6.1 binary, not a local Go build | todo |
 
 ### Phase 1 — Core port (poryscript)
 
 | Unit | Scope | Status |
 |---|---|---|
-| 1.1 | Build skeleton: `Makefile` targets, vendored json11 and doctest, `.gitattributes` keeping `tests/` LF, CI job with ASan/UBSan | todo |
+| 1.1 | Build skeleton: `Makefile` targets, vendored json11 and doctest, `.gitattributes` keeping C++ test sources LF (fixtures are already covered), CI job with ASan/UBSan | todo |
 | 1.2 | `goutil`: ported Go standard-library helpers (strings, UTF-8, generated Unicode tables, `strconv.ParseInt`, `fmtSprintf`) + tests | todo |
 | 1.3 | `token` | todo |
 | 1.4 | `lexer` + tests | todo |
@@ -153,3 +154,5 @@ The Go packages stay where they are until unit 7.1.
 | 2026-12-21 | Invalid UTF-8 input prints `PORYSCRIPT ERROR: ...` and exits 1. Go panicked with a stack trace and exit code 2. |
 | 2026-12-21 | Values beyond 32 bits from user input (Go `int` is 64-bit) are an accepted divergence. |
 | 2026-12-21 | JSON keys are matched exactly, then ASCII case-insensitively. Go also folds two non-ASCII characters (Kelvin sign, long s); that gap is accepted. |
+| 2026-12-21 | Only input-to-output cases become fixtures. Tests that inspect the AST, tokens or internal functions (most parser tests, all formattext tests) stay as Go tables and are hand-ported. |
+| 2026-12-21 | Fixtures are marked `-text` so git never changes their bytes; comparisons are byte-exact. |

@@ -1,0 +1,16 @@
+
+script TextFormatLineBreaks {
+	msgbox(format("Ryder: {COLOR BLUE}You were late to getting your"
+				  "first Pokémon from {COLOR GREEN}Professor Cypress{COLOR BLUE}!"))
+	trainerbattle(TRAINER_BATTLE_SINGLE_NO_INTRO_TEXT, TRAINER_YOUNGSTER_TRAINERSCHOOL_OUTDOOR_SCRIPTFIGHT, 0, "Not another defeat!")
+}
+
+script MyScript {
+	msgbox("Hello")
+}
+
+text MyText {
+	"Hi, I'm first$"
+}
+
+text(local) MyText2 { custom"Bye!" }

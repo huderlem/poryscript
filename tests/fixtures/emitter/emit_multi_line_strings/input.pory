@@ -1,0 +1,21 @@
+
+script TestMultiLineString {
+	msgbox("Hello, this is line one,
+            and this is line two,
+            and this is line three.
+
+            New paragraph here
+            with another line.")
+}
+
+text MultiLineText {
+	"First line
+     second line
+
+     new paragraph"
+}
+
+script TestMultiLineStringWithType {
+	msgbox(ascii"Custom type
+                second line")
+}

@@ -1,0 +1,21 @@
+
+script MyScript {
+	header
+	while {
+		firstinwhile
+		if (flag(FLAG_1)) {
+			continue
+		} elif (flag(FLAG_2)) {
+			while {
+				otherloop
+				if (flag(FLAG_3)) {
+					break
+				}
+			}
+			aftersecond
+			break
+		}
+		footer
+	}
+	release
+}

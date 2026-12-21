@@ -1,0 +1,9 @@
+
+script ScripText {
+    lock
+    if (var(VAR_FOO)) {
+    	end
+    }
+    release
+    end
+}

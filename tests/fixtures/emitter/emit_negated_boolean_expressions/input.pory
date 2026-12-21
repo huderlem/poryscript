@@ -1,0 +1,48 @@
+
+script MyScript {
+	if (flag(FLAG_1) && !(((flag(FLAG_2) && var(VAR_1)))))
+	{
+		dostuff
+	}
+	release
+}
+
+script MyScript2 {
+	if (!(!((!(var(VAR_2) < 2)))) || !(!flag(FLAG_2) || !(!(var(VAR_1) > 3))))
+	{
+		dostuff
+	}
+	release
+}
+
+script MyScript3 {
+	if (!(var(VAR_1) <= 2 && var(VAR_2) >= 3 && !(defeated(TRAINER_1) == true)))
+	{
+		dostuff
+	}
+	release
+}
+
+script MyScript4 {
+	if (flag(FLAG_1) && !(((var(VAR_1) == 1 && var(VAR_2) == 2)) || var(VAR_3) == 3))
+	{
+		dostuff
+	}
+	release
+}
+
+script MyScript5 {
+	if (flag(FLAG_1) || !(var(VAR_1) == 1 || var(VAR_2) == 2 && var(VAR_3) == 3 || defeated(TRAINER_1) == false))
+	{
+		dostuff
+	}
+	release
+}
+
+script MyScript6 {
+	if (flag(FLAG_1) && !(flag(FLAG_2) && !(var(VAR_1) || var(VAR_4))))
+	{
+		dostuff
+	}
+	release
+}

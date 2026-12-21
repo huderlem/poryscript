@@ -1,0 +1,13 @@
+{
+  "autovar_commands": {
+    "specialvar": {
+      "var_name_arg_position": 0
+    },
+    "dotext": {
+      "var_name": "VAR_1"
+    },
+    "getpartysize": {
+      "var_name": "VAR_SIZE"
+    }
+  }
+}

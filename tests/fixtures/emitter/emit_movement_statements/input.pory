@@ -1,0 +1,34 @@
+
+script ScriptWithMovement {
+	lock
+	msgbox("Let's go for a walk.")
+	applymovement(2, MovementWalk)
+	waitmovement(0)
+	applymovement(2, MovementWalk2)
+	waitmovement(0)
+	applymovement(2, moves(run_down * 2, face_left))
+	waitmovement(0)
+	applymovement(2, MovementWalk3)
+	waitmovement(0)
+	release
+}
+
+movement MovementWalk {
+	walk_left * 2
+	walk_up * 3
+	walk_down
+	run_down
+	face_left
+	step_end
+}
+
+movement(local) MovementWalk2 {
+	run_left
+	run_right * 2
+}
+
+movement(global) MovementWalk3 {
+	run_left * 2
+	step_end
+	run_right * 5
+}

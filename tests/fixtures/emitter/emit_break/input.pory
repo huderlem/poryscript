@@ -1,0 +1,20 @@
+
+const THRESHOLD = 5
+script MyScript {
+	while (var(VAR_1) < value(THRESHOLD)) {
+		first
+		do {
+			if (flag(FLAG_1) == true) {
+				stuff
+				before
+				break
+			}
+			last
+		} while (flag(FLAG_2) == false)
+		if (flag(FLAG_3) == true) {
+			continue
+		}
+		lastinwhile
+	}
+	release
+}	

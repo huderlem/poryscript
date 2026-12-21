@@ -1,0 +1,14 @@
+
+const OTHER_TRAINER = TRAINER_FOO
+script MyScript {
+	do {
+		message()
+		if (!flag(FLAG_3) || (var(VAR_44) > value(0x4000 + (3) + 1) && var(VAR_55) <= 5)) {
+			hey
+		}
+		if (defeated(TRAINER_BLUE) || !defeated(TRAINER_RED) && (defeated(OTHER_TRAINER) == true)) {
+			baz(-24, 17)
+		}
+	} while ((flag(FLAG_1) == true || flag(FLAG_2)) && (var(VAR_1) == 2 || var(VAR_2) == 3))
+	blah
+}

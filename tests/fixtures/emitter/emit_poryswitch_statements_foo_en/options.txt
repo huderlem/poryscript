@@ -1,0 +1,3 @@
+font_config=font_config.json
+switch=GAME_VERSION=FOO
+switch=LANG=EN

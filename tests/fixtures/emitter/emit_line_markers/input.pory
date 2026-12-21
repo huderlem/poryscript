@@ -1,0 +1,65 @@
+mapscripts MapScripts1 {
+	MAP_SCRIPT_ON_RESUME: Script1
+
+	MAP_SCRIPT_ON_TRANSITION {
+		random(4)
+		switch (var(VAR_RESULT)) {
+			case 0: setweather(WEATHER_ASH)
+			case 3:
+			case 1: setweather(WEATHER_RAIN_HEAVY)
+			case 2: setweather(WEATHER_DROUGHT)
+			case SANDSTORM:
+				setweather(WEATHER_SANDSTORM)
+		}
+	}
+	MAP_SCRIPT_ON_FRAME_TABLE [
+		VAR_TEMP_0, 0 {
+			lockall
+			applymovement(EVENT_OBJ_ID_PLAYER, MyMovement0)
+			waitmovement(0)
+			setvar(VAR_TEMP_0, STATE)
+			releaseall
+		}
+		VAR_TEMP_0, FOO_CASE {
+			lock
+			msgbox("Haha it worked! This should make writing map scripts much easier.")
+			setvar(VAR_TEMP_0, 2)
+			release
+		}
+		VAR_TEMP_0, 2: PetalburgCity_MapScripts_OnResume
+	]
+}
+
+script Script1 {
+	lock
+	faceplayer
+	if (flag(FLAG_TEMP) == true || defeated(TRAINER_WHATEVER)) {
+		while (var(VAR_RESULT) > 3) {
+			flbahoistypo
+			msgbox("Hello, there!")
+		}
+	}
+	release
+}
+
+text Text1 {
+	"Some other text"
+}
+
+raw `
+	raw
+	data
+	in here
+`
+
+movement Movement1 {
+	step_up * 3
+	step_down
+	step_left * 2
+}
+
+mart Mart1 {
+	ITEM_POTION
+	ITEM_POKEBALL
+	ITEM_HAMMER
+}

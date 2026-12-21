@@ -1,0 +1,20 @@
+
+const FOO_ITEM = ITEM_MOOMOO_MILK
+
+script ScriptWithPokemart {
+	lock
+	message("We don't sell much here.")
+	waitmessage
+	pokemart(EarlyTerminatedMartItems)
+	msgbox("Come again soon.")
+	release
+}
+
+mart EarlyTerminatedMartItems {
+	ITEM_LAVA_COOKIE
+	FOO_ITEM
+	ITEM_NONE
+	ITEM_RARE_CANDY
+	ITEM_LEMONADE
+	ITEM_BERRY_JUICE
+}

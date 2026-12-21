@@ -1,0 +1,3 @@
+# Test fixtures are compared byte for byte, so git must never convert their
+# line endings, in either direction.
+tests/fixtures/** -text

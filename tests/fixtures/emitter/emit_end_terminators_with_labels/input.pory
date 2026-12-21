@@ -1,0 +1,7 @@
+
+script Script {
+    goto(label1)
+    return
+label1:
+    msgbox("this needs to be rendered")
+}

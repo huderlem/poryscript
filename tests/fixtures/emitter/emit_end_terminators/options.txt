@@ -1,0 +1,1 @@
+font_config=font_config.json
