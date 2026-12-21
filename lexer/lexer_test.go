@@ -161,7 +161,7 @@ func TestNextToken(t *testing.T) {
 		{token.STRING, "WithType", 40, 24, 24, 40, 34, 34},
 		{token.RAW, "raw", 41, 2, 2, 41, 5, 5},
 		{token.IDENT, "RawTest", 41, 6, 6, 41, 13, 13},
-		{token.RAWSTRING, "\n\tstep", 41, 14, 14, 42, 7, 7},
+		{token.RAWSTRING, "\n\tstep", 41, 14, 14, 42, 6, 6},
 		{token.GT, ">", 43, 1, 1, 43, 2, 2},
 		{token.MART, "mart", 44, 2, 2, 44, 6, 6},
 		{token.AUTOSTRING, "multiline text\\n\nstring", 45, 2, 2, 46, 9, 9},
@@ -260,6 +260,64 @@ func TestUnterminatedStringEndPosition(t *testing.T) {
 
 			if tok.Type != tt.expectedType {
 				t.Errorf("tokenType wrong. Expected=%q, Got=%q", tt.expectedType, tok.Type)
+			}
+			if tok.EndLineNumber != tt.expectedLineEnd {
+				t.Errorf("line end number wrong. Expected=%d, Got=%d", tt.expectedLineEnd, tok.EndLineNumber)
+			}
+			if tok.EndCharIndex != tt.expectedCharEnd {
+				t.Errorf("char end number wrong. Expected=%d, Got=%d", tt.expectedCharEnd, tok.EndCharIndex)
+			}
+			if tok.EndUtf8CharIndex != tt.expectedUtf8CharEnd {
+				t.Errorf("utf-8 char end number wrong. Expected=%d, Got=%d", tt.expectedUtf8CharEnd, tok.EndUtf8CharIndex)
+			}
+		})
+	}
+}
+
+// Raw strings and numbers end right after their last character, whatever
+// comes before or after them. Each case checks the first token of the
+// expected type.
+func TestTokenEndPosition(t *testing.T) {
+	tests := []struct {
+		name                string
+		input               string
+		expectedType        token.Type
+		expectedLiteral     string
+		expectedLineEnd     int
+		expectedCharEnd     int
+		expectedUtf8CharEnd int
+	}{
+		{"raw string then space", "`a` x", token.RAWSTRING, "a", 1, 3, 3},
+		{"raw string then multi-byte char", "`a`é", token.RAWSTRING, "a", 1, 3, 3},
+		{"raw string at end of input", "`a`", token.RAWSTRING, "a", 1, 3, 3},
+		{"raw string then newline", "`a`\nx", token.RAWSTRING, "a", 1, 3, 3},
+		{"raw string then CRLF", "`a`\r\nx", token.RAWSTRING, "a", 1, 3, 3},
+		{"empty raw string", "``x", token.RAWSTRING, "", 1, 2, 2},
+		{"multi-line raw string", "`a\nbé`é", token.RAWSTRING, "a\nbé", 2, 4, 3},
+		{"zero at end of input", "0", token.INT, "0", 1, 1, 1},
+		{"leading zero at end of input", "05", token.INT, "05", 1, 2, 2},
+		{"leading zero then multi-byte char", "05é", token.INT, "05", 1, 2, 2},
+		{"leading zero then letter", "0abc", token.INT, "0", 1, 1, 1},
+		{"hex at end of input", "0x1F", token.INT, "0x1F", 1, 4, 4},
+		{"hex then multi-byte char", "0x1Fé", token.INT, "0x1F", 1, 4, 4},
+		{"hex without digits", "0x", token.INT, "0x", 1, 2, 2},
+		{"hex after newline", "\n0x1F", token.INT, "0x1F", 2, 4, 4},
+		{"hex after multi-byte char", "é 0x1F", token.INT, "0x1F", 1, 7, 6},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := New(tt.input)
+			tok := l.NextToken()
+			for tok.Type != tt.expectedType && tok.Type != token.EOF {
+				tok = l.NextToken()
+			}
+
+			if tok.Type != tt.expectedType {
+				t.Errorf("tokenType wrong. Expected=%q, Got=%q", tt.expectedType, tok.Type)
+			}
+			if tok.Literal != tt.expectedLiteral {
+				t.Errorf("literal wrong. Expected=%q, Got=%q", tt.expectedLiteral, tok.Literal)
 			}
 			if tok.EndLineNumber != tt.expectedLineEnd {
 				t.Errorf("line end number wrong. Expected=%d, Got=%d", tt.expectedLineEnd, tok.EndLineNumber)

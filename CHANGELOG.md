@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - Fix bug where positions at the very end of a file that ends with a newline reported a UTF-8 character position of `1` instead of `0` (affects positions reported to the language server).
 - Fix bug where the list of valid fontIDs in the "unknown fontID" error message was printed in random order.
+- Fix bug where the end position of a raw string (`` `...` ``) included the character after the closing backtick (affects positions reported to the language server).
+- Fix bug where the end position of a number starting with `0`, such as `0x1F`, was one character short when the number was at the very end of a file (affects positions reported to the language server).
 
 ## [3.6.1] - 2026-05-31
 ### Fixed

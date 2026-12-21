@@ -213,8 +213,8 @@ func (l *Lexer) NextToken() token.Token {
 		tok.LineNumber = l.lineNumber
 		tok.Literal = l.readRaw()
 		tok.Type = token.RAWSTRING
-		tok.EndCharIndex = l.charNumber
-		tok.EndUtf8CharIndex = l.utf8CharNumber
+		tok.EndCharIndex = l.prevCharNumber
+		tok.EndUtf8CharIndex = l.prevUtf8CharNumber
 		tok.EndLineNumber = l.lineNumber
 		return tok
 	case '{':
@@ -231,8 +231,8 @@ func (l *Lexer) NextToken() token.Token {
 			l.readChar()
 			tok.Literal = "0x" + l.readHexNumber()
 			tok.EndLineNumber = l.lineNumber
-			tok.EndCharIndex = l.charNumber - 1
-			tok.EndUtf8CharIndex = l.utf8CharNumber - 1
+			tok.EndCharIndex = l.prevCharNumber
+			tok.EndUtf8CharIndex = l.prevUtf8CharNumber
 			return tok
 		}
 
@@ -242,8 +242,8 @@ func (l *Lexer) NextToken() token.Token {
 		tok.LineNumber = l.lineNumber
 		tok.Literal = l.readNumber()
 		tok.EndLineNumber = l.lineNumber
-		tok.EndCharIndex = l.charNumber - 1
-		tok.EndUtf8CharIndex = l.utf8CharNumber - 1
+		tok.EndCharIndex = l.prevCharNumber
+		tok.EndUtf8CharIndex = l.prevUtf8CharNumber
 		return tok
 	case 0:
 		tok.StartCharIndex = l.charNumber

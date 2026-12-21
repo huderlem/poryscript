@@ -1,0 +1,7 @@
+message=missing opening curly brace for text 'Foo'
+line_start=1
+line_end=1
+char_start=0
+char_end=14
+utf8_char_start=0
+utf8_char_end=14

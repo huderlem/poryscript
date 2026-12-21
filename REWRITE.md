@@ -55,7 +55,7 @@ The Go packages stay where they are until unit 7.1.
 | 0.2 | Extract the emitter test cases into `tests/fixtures/emitter/`; a Go fixture runner reads them from files | done |
 | 0.3 | Extract the parser's `TestErrors` cases (input, expected message, line and column positions) into `tests/fixtures/parse_errors/` | done |
 | 0.4 | Two Go fixes so the port does not copy quirks: the end-of-input UTF-8 column, and sorting the font ID list in the "unknown fontID" message (that case then becomes a fixture) | done |
-| 0.5 | Two more Go lexer fixes: the end column of raw strings, and of numbers starting with `0` | todo |
+| 0.5 | Two more Go lexer fixes: the end column of raw strings, and of numbers starting with `0` | done |
 | 0.6 | Differential-test script: run two poryscript binaries over a directory of `.pory` files and diff outputs. The reference is the released 3.6.1 binary, not a local Go build. It only compares output for valid programs, so the unit 0.4 and 0.5 fixes (error text and columns) do not show up | todo |
 
 ### Phase 1 — Core port (poryscript)
@@ -139,7 +139,10 @@ The Go packages stay where they are until unit 7.1.
 - **Lexer oddities the port reproduces on purpose**: the invalid-UTF-8 error
   reports the wrong line and column after a newline; a valid U+FFFD character
   is rejected as invalid UTF-8; a NUL byte is treated as end of input but
-  lexing continues past it; a lone `\r` is whitespace but not a line break.
+  lexing continues past it, and the end-of-input token it produces is placed
+  after the NUL; a lone `\r` is whitespace but not a line break; an illegal
+  multi-byte character's token has the wrong start byte column (its UTF-8
+  column is right).
 - **Regexes in pls**: Go uses RE2 syntax; `std::regex` differs. The pattern
   compiled from a variable in `parse/token.go` needs tracing before 5.2.
 
