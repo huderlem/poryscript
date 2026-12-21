@@ -1,0 +1,7 @@
+message=duplicate parameter 'cursorOverlapWidth'
+line_start=3
+line_end=3
+char_start=36
+char_end=54
+utf8_char_start=36
+utf8_char_end=54

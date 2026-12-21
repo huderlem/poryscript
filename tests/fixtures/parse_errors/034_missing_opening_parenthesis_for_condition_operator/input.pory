@@ -1,0 +1,5 @@
+
+script MyScript {
+	if (flag{FLAG_1) {
+		foo
+	}

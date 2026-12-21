@@ -1,0 +1,7 @@
+message=expected next token to be '(', got '4' instead
+line_start=3
+line_end=3
+char_start=25
+char_end=26
+utf8_char_start=25
+utf8_char_end=26

@@ -1,0 +1,7 @@
+message=duplicate const 'FOO'. Must use unique const names
+line_start=1
+line_end=1
+char_start=20
+char_end=23
+utf8_char_start=20
+utf8_char_end=23

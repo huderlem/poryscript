@@ -1,0 +1,10 @@
+
+script MyScript {
+	switch (var(FLAG_1)) {
+	case 1:
+	case 2:
+		foo
+	case 1:
+		bar
+	}
+}

@@ -1,0 +1,7 @@
+message=missing equals sign after const name 'FOO'
+line_start=1
+line_end=1
+char_start=6
+char_end=9
+utf8_char_start=6
+utf8_char_end=9

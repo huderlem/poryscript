@@ -1,0 +1,8 @@
+
+mapscripts MyMapScripts {
+	SOME_TYPE [
+		VAR_TEMP, 1 {
+			msgbox(
+		}
+	]
+}

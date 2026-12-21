@@ -1,0 +1,7 @@
+message='break' statement outside of any break-able scope
+line_start=3
+line_end=3
+char_start=1
+char_end=6
+utf8_char_start=1
+utf8_char_end=6

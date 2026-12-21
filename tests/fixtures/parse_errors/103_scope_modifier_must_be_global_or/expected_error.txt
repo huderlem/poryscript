@@ -1,0 +1,7 @@
+message=scope modifier must be 'global' or 'local', but got ')' instead
+line_start=2
+line_end=2
+char_start=5
+char_end=6
+utf8_char_start=5
+utf8_char_end=6

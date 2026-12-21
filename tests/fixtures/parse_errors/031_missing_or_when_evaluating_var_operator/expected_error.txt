@@ -1,0 +1,7 @@
+message=missing ')', '&&' or '||' when evaluating 'var' operator
+line_start=3
+line_end=5
+char_start=35
+char_end=2
+utf8_char_start=35
+utf8_char_end=2

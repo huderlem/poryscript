@@ -56,3 +56,83 @@ five `emit_poryswitch_statements_*` cases came from one table-driven test.
   case tests.
 - The runner cannot notice a deleted expected file, as long as the other one
   remains. Check `git status` and `git diff` after editing a case.
+
+## `parse_errors/`
+
+Each subdirectory is one test case: an input that must fail to parse, and the
+error it must fail with. The error's message and positions are what the
+language server shows users, so they are compared exactly.
+
+Directory names are `NNN_slug`, a convention the runner does not check. `NNN`
+is a zero-padded three-digit number, and `slug` is the first six words of the
+expected message, lowercased, where a word is a run of the characters `a`-`z`
+and `0`-`9`, joined with `_`. Cases 001-111 came from the Go `TestErrors`
+table, and `NNN` is the 1-based row number in that table as of commit 1df7790.
+Row 082 is missing: its message lists font IDs in random order, so it is
+`TestUnknownFontIDError` in `parser/parser_test.go`. Cases 112 and up were
+added later; name a new case with the next unused number.
+
+### Files
+
+| File | Required | Meaning |
+|---|---|---|
+| `input.pory` | yes | The Poryscript source to parse. |
+| `expected_error.txt` | yes | The expected error; see below. |
+
+### Rules
+
+- `parse_errors/` must contain at least one case, and nothing but directories.
+- A case directory must contain these two files and nothing else.
+- Files are read as raw bytes, and `input.pory` is passed to the parser
+  unchanged. A runner must not translate line endings.
+- Every case is parsed the same way, as a normal compile (not the language
+  server's lint mode, which suppresses font config errors):
+  - The command config is `{"autovar_commands": {"specialvar":
+    {"var_name_arg_position": 2}}}`, in the format of `command_config.json`.
+  - The font config is `font_config.json` at the repository root. No current
+    case's expected error depends on its contents.
+  - No default font ID, no max line length (so each font's own applies), and
+    no compile switches.
+- Parsing must fail. Parsing successfully fails the case.
+- The error must be a `ParseError` itself, not wrapped in another error.
+- Its message and all six positions must equal `expected_error.txt` exactly,
+  and its text (Go's `Error()`) must equal `line <line_start>: <message>`.
+
+### `expected_error.txt`
+
+- Must not contain `\r` anywhere.
+- Blank lines are ignored, and the last line may lack a final newline. Every
+  other line is `key=value`: it splits at the first `=`, the value is
+  everything after it, taken literally (no quoting, escapes or trimming), and
+  the value must not be empty.
+- Every key below must appear exactly once, in any order. Any other key is an
+  error.
+- Positions are decimal digits only (no sign; leading zeros are allowed), and
+  must fit in a signed 32-bit integer.
+
+| Key | Meaning |
+|---|---|
+| `message` | The error's message, without the `line N: ` prefix. It is one line, so a message containing a newline cannot be tested here. |
+| `line_start` | 1-based line where the error starts. |
+| `line_end` | 1-based line where the error ends. |
+| `char_start` | 0-based byte column where the error starts. |
+| `char_end` | 0-based byte column where the error ends (exclusive). |
+| `utf8_char_start` | `char_start`, counted in Unicode code points instead of bytes. |
+| `utf8_char_end` | `char_end`, counted in Unicode code points instead of bytes. |
+
+Cases 112 and 113 put a 2-byte and a 4-byte character before the error, so
+the byte and code point columns differ.
+
+The values are what the Go parser reports, quirks included. In case 010,
+`char_end` is 0 but `utf8_char_end` is 1: after a newline the lexer resets
+the byte column to the size of the next character (0 at end of input) but the
+code point column to 1. This applies to any error ending at end of input
+after a trailing newline.
+
+### Editing fixtures
+
+- `.gitattributes` marks everything here `-text`, so git never changes the
+  bytes in either direction. Existing files are UTF-8 with LF line endings,
+  and some `input.pory` files have no final newline.
+- Editors that add a final newline or strip trailing whitespace change what a
+  case tests.

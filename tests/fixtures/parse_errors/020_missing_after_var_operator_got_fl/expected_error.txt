@@ -1,0 +1,7 @@
+message=missing '(' after var operator. Got 'FLéG_1` instead
+line_start=3
+line_end=3
+char_start=9
+char_end=20
+utf8_char_start=9
+utf8_char_end=19

@@ -1,0 +1,7 @@
+message=missing opening curly brace of else statement
+line_start=5
+line_end=6
+char_start=3
+char_end=5
+utf8_char_start=3
+utf8_char_end=5

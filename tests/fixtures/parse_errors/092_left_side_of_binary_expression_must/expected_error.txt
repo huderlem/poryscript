@@ -1,0 +1,7 @@
+message=left side of binary expression must be var(), flag(), defeated(), or autovar command. Instead, found 'sdf'
+line_start=4
+line_end=4
+char_start=6
+char_end=9
+utf8_char_start=6
+utf8_char_end=9

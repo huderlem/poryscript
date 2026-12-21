@@ -1,0 +1,7 @@
+message=missing closing parenthesis ')' for format()
+line_start=4
+line_end=4
+char_start=0
+char_end=1
+utf8_char_start=0
+utf8_char_end=1

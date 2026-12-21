@@ -1,0 +1,5 @@
+
+mart Foo {
+	ITEM_FOO
+	ITEM_BAR * 2
+}

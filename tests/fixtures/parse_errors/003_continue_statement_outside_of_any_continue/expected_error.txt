@@ -1,0 +1,7 @@
+message='continue' statement outside of any continue-able scope
+line_start=7
+line_end=7
+char_start=1
+char_end=9
+utf8_char_start=1
+utf8_char_end=9

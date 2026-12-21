@@ -1,0 +1,6 @@
+
+script MyScript {
+	if (var(VAR_1) != value 4)) {
+		foo
+	}
+}

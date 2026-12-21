@@ -1,0 +1,7 @@
+
+script MyScript {
+	switch (flag(FLAG_1)) {
+	case 1:
+		foo
+	}
+}

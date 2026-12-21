@@ -1,0 +1,7 @@
+message=missing closing curly brace for block statement
+line_start=2
+line_end=2
+char_start=16
+char_end=17
+utf8_char_start=16
+utf8_char_end=17

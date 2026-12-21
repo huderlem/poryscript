@@ -1,0 +1,7 @@
+message='continue' must be the last statement in block scope
+line_start=4
+line_end=4
+char_start=2
+char_end=10
+utf8_char_start=2
+utf8_char_end=10

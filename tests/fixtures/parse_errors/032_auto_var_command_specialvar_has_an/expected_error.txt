@@ -1,0 +1,7 @@
+message=auto-var command specialvar has an arg position of 2, but only 1 arguments were provided
+line_start=3
+line_end=3
+char_start=5
+char_end=20
+utf8_char_start=5
+utf8_char_end=20

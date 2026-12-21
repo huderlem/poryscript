@@ -1,0 +1,7 @@
+message=auto strings cannot be used with format()
+line_start=3
+line_end=4
+char_start=8
+char_end=10
+utf8_char_start=8
+utf8_char_end=10

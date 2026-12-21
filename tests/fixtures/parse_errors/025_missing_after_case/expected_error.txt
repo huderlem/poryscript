@@ -1,0 +1,7 @@
+message=missing `:` after 'case'
+line_start=5
+line_end=5
+char_start=1
+char_end=5
+utf8_char_start=1
+utf8_char_end=5

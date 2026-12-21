@@ -1,0 +1,7 @@
+message=duplicate text label 'Script1_Text_0'. Choose a unique label that won't clash with the auto-generated text labels
+line_start=5
+line_end=5
+char_start=0
+char_end=4
+utf8_char_start=0
+utf8_char_end=4

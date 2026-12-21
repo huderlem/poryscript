@@ -1,0 +1,7 @@
+message=missing closing ')' for nested boolean expression
+line_start=3
+line_end=3
+char_start=8
+char_end=23
+utf8_char_start=8
+utf8_char_end=23

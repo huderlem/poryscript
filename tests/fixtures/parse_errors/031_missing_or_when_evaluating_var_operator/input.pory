@@ -1,0 +1,5 @@
+
+script MyScript {
+	if (var(FLAG_1) && (var(VAR_1) == 1 {
+		foo
+	}

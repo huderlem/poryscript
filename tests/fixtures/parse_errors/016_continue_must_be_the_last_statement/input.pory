@@ -1,0 +1,7 @@
+
+script MyScript {
+	while (flag(FLAG_1)) {
+		continue
+		foo
+	}
+}

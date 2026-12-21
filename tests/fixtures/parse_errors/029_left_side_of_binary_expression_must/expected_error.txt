@@ -1,0 +1,7 @@
+message=left side of binary expression must be var(), flag(), defeated(), or autovar command. Instead, found ')'
+line_start=3
+line_end=3
+char_start=19
+char_end=20
+utf8_char_start=19
+utf8_char_end=20

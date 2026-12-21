@@ -1,0 +1,7 @@
+message=missing value for condition operator 'FLAG'
+line_start=3
+line_end=3
+char_start=51
+char_end=57
+utf8_char_start=51
+utf8_char_end=57

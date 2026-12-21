@@ -53,8 +53,9 @@ The Go packages stay where they are until unit 7.1.
 |---|---|---|
 | 0.1 | `STYLE.md`: C++ conventions for this codebase | done |
 | 0.2 | Extract the emitter test cases into `tests/fixtures/emitter/`; a Go fixture runner reads them from files | done |
-| 0.3 | Extract the parser's `TestErrors` cases (input, expected message, line and column positions) into `tests/fixtures/parse_errors/` | todo |
-| 0.4 | Differential-test script: run two poryscript binaries over a directory of `.pory` files and diff outputs. The reference is the released 3.6.1 binary, not a local Go build | todo |
+| 0.3 | Extract the parser's `TestErrors` cases (input, expected message, line and column positions) into `tests/fixtures/parse_errors/` | done |
+| 0.4 | Two Go fixes so the port does not copy quirks: the end-of-input UTF-8 column, and sorting the font ID list in the "unknown fontID" message (that case then becomes a fixture) | todo |
+| 0.5 | Differential-test script: run two poryscript binaries over a directory of `.pory` files and diff outputs. The reference is the released 3.6.1 binary, not a local Go build | todo |
 
 ### Phase 1 — Core port (poryscript)
 
@@ -132,6 +133,10 @@ The Go packages stay where they are until unit 7.1.
 - **Unordered output**: the "valid fontIDs" message prints in random order in
   Go and sorted in C++.
 - **OS error text** (`open x: no such file or directory`) will not match.
+- **UTF-8 columns count code points**, not bytes and not UTF-16 units. pls
+  passes them to the editor as LSP character offsets, which are UTF-16 by
+  default; that mismatch for characters outside the BMP exists today and the
+  port must not change it by accident.
 - **Regexes in pls**: Go uses RE2 syntax; `std::regex` differs. The pattern
   compiled from a variable in `parse/token.go` needs tracing before 5.2.
 
@@ -156,3 +161,5 @@ The Go packages stay where they are until unit 7.1.
 | 2026-12-21 | JSON keys are matched exactly, then ASCII case-insensitively. Go also folds two non-ASCII characters (Kelvin sign, long s); that gap is accepted. |
 | 2026-12-21 | Only input-to-output cases become fixtures. Tests that inspect the AST, tokens or internal functions (most parser tests, all formattext tests) stay as Go tables and are hand-ported. |
 | 2026-12-21 | Fixtures are marked `-text` so git never changes their bytes; comparisons are byte-exact. |
+| 2026-12-21 | Parse-error fixtures assert the UTF-8 columns and the full error text, which the old Go table declared but never compared. Values come from real parser output. |
+| 2026-12-21 | Fix the end-of-input UTF-8 column and the random font ID list order in Go before the port (unit 0.4), rather than reproducing them in C++. |

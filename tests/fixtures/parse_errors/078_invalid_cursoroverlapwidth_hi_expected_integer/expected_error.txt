@@ -1,0 +1,7 @@
+message=invalid cursorOverlapWidth 'hi'. Expected integer
+line_start=3
+line_end=3
+char_start=33
+char_end=37
+utf8_char_start=33
+utf8_char_end=37

@@ -1,0 +1,7 @@
+message=expected map script label after ':', but got '5' instead
+line_start=4
+line_end=4
+char_start=15
+char_end=16
+utf8_char_start=15
+utf8_char_end=16

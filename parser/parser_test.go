@@ -1,9 +1,12 @@
 package parser
 
 import (
-	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"regexp"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/huderlem/poryscript/token"
@@ -1371,1019 +1374,14 @@ script Test {
 	testSwitchCase(t, switchStmt.Cases[2], "6", 1)
 }
 
-func TestErrors(t *testing.T) {
-	tests := []struct {
-		input              string
-		expectedError      ParseError
-		expectedErrorMsg   string
-		expectedErrorRegex string
-	}{
-		{
-			input: `
-script Script1 {
-	break
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 1, Utf8CharStart: 1, CharEnd: 6, Utf8CharEnd: 6, Message: "'break' statement outside of any break-able scope"},
-			expectedErrorMsg: "line 3: 'break' statement outside of any break-able scope",
-		},
-		{
-			input: `
-script Script1 {
-	while (flag(FLAG_1)) {
-		somestuff
-		break
-	}
-	break
-}`,
-			expectedError:    ParseError{LineNumberStart: 7, LineNumberEnd: 7, CharStart: 1, Utf8CharStart: 1, CharEnd: 6, Utf8CharEnd: 6, Message: "'break' statement outside of any break-able scope"},
-			expectedErrorMsg: "line 7: 'break' statement outside of any break-able scope",
-		},
-		{
-			input: `
-script Script1 {
-	while (flag(FLAG_1)) {
-		somestuff
-		continue
-	}
-	continue
-}`,
-			expectedError:    ParseError{LineNumberStart: 7, LineNumberEnd: 7, CharStart: 1, Utf8CharStart: 1, CharEnd: 9, Utf8CharEnd: 9, Message: "'continue' statement outside of any continue-able scope"},
-			expectedErrorMsg: "line 7: 'continue' statement outside of any continue-able scope",
-		},
-		{
-			input: `
-script Script1 {
-	switch (var(VAR_1)) {
-	case 1:
-		msgbox
-		break
-	case 2:
-		continue
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 8, LineNumberEnd: 8, CharStart: 2, Utf8CharStart: 2, CharEnd: 10, Utf8CharEnd: 10, Message: "'continue' statement outside of any continue-able scope"},
-			expectedErrorMsg: "line 8: 'continue' statement outside of any continue-able scope",
-		},
-		{
-			input: `
-script Script1 {}
-raw ` + "``" + `
-invalid
-`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 0, Utf8CharStart: 0, CharEnd: 7, Utf8CharEnd: 7, Message: "could not parse top-level statement for 'invalid'"},
-			expectedErrorMsg: "line 4: could not parse top-level statement for 'invalid'",
-		},
-		{
-			input: `
-raw "stuff"
-`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 2, CharStart: 0, Utf8CharStart: 0, CharEnd: 11, Utf8CharEnd: 11, Message: "raw statement must begin with a backtick character '`'"},
-			expectedErrorMsg: "line 2: raw statement must begin with a backtick character '`'",
-		},
-		{
-			input: `
-script {
-	foo
-}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 2, CharStart: 0, Utf8CharStart: 0, CharEnd: 8, Utf8CharEnd: 8, Message: "missing name for script"},
-			expectedErrorMsg: "line 2: missing name for script",
-		},
-		{
-			input: `
-script MyScript
-	foo
-}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 3, CharStart: 0, Utf8CharStart: 0, CharEnd: 4, Utf8CharEnd: 4, Message: "missing opening curly brace for script 'MyScript'"},
-			expectedErrorMsg: "line 2: missing opening curly brace for script 'MyScript'",
-		},
-		{
-			input: `
-script MyScript {
-	if (var(VAR_1)) {
-	foo
-}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 2, CharStart: 16, Utf8CharStart: 16, CharEnd: 17, Utf8CharEnd: 17, Message: "missing closing curly brace for block statement"},
-			expectedErrorMsg: "line 2: missing closing curly brace for block statement",
-		},
-		{
-			input: `
-script MyScript {
-	switch (var(VAR_1)) {
-	case 1: foo
-`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 5, CharStart: 21, Utf8CharStart: 21, CharEnd: 0, Utf8CharEnd: 0, Message: "missing end for switch case body"},
-			expectedErrorMsg: "line 3: missing end for switch case body",
-		},
-		{
-			input: `
-script MyScript {
-	foo
-	<
-}`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 1, Utf8CharStart: 1, CharEnd: 2, Utf8CharEnd: 2, Message: "could not parse statement for '<'"},
-			expectedErrorMsg: "line 4: could not parse statement for '<'",
-		},
-		{
-			input: `
-script MyScript {
-	if (flag(FLAG_1)) {
-		foo
-	} else
-		bar
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 5, LineNumberEnd: 6, CharStart: 3, Utf8CharStart: 3, CharEnd: 5, Utf8CharEnd: 5, Message: "missing opening curly brace of else statement"},
-			expectedErrorMsg: "line 5: missing opening curly brace of else statement",
-		},
-		{
-			input: `
-script MyScript {
-	do
-		foo
-	while (flag(FLAG_1))
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 4, CharStart: 1, Utf8CharStart: 1, CharEnd: 5, Utf8CharEnd: 5, Message: "missing opening curly brace of do...while statement"},
-			expectedErrorMsg: "line 3: missing opening curly brace of do...while statement",
-		},
-		{
-			input: `
-script MyScript {
-	do {
-		foo
-	} (flag(FLAG_1))
-}`,
-			expectedError:    ParseError{LineNumberStart: 5, LineNumberEnd: 5, CharStart: 1, Utf8CharStart: 1, CharEnd: 4, Utf8CharEnd: 4, Message: "missing 'while' after body of do...while statement"},
-			expectedErrorMsg: "line 5: missing 'while' after body of do...while statement",
-		},
-		{
-			input: `
-script MyScript {
-	do {
-		foo
-	} while flag(FLAG_1)
-}`,
-			expectedError:    ParseError{LineNumberStart: 5, LineNumberEnd: 5, CharStart: 3, Utf8CharStart: 3, CharEnd: 13, Utf8CharEnd: 13, Message: "missing '(' to start condition for do...while statement"},
-			expectedErrorMsg: "line 5: missing '(' to start condition for do...while statement",
-		},
-		{
-			input: `
-script MyScript {
-	while (flag(FLAG_1)) {
-		continue
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 2, Utf8CharStart: 2, CharEnd: 10, Utf8CharEnd: 10, Message: "'continue' must be the last statement in block scope"},
-			expectedErrorMsg: "line 4: 'continue' must be the last statement in block scope",
-		},
-		{
-			input: `
-script MyScript {
-	switch flag(FLAG_1) {
-	case 1:
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 1, Utf8CharStart: 1, CharEnd: 12, Utf8CharEnd: 12, Message: "missing opening parenthesis of switch statement operand"},
-			expectedErrorMsg: "line 3: missing opening parenthesis of switch statement operand",
-		},
-		{
-			input: `
-script MyScript {
-	switch (flag(FLAG_1)) {
-	case 1:
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 9, Utf8CharStart: 9, CharEnd: 13, Utf8CharEnd: 13, Message: "expected next token to be 'VAR' or auto-var command, got 'flag' instead"},
-			expectedErrorMsg: "line 3: expected next token to be 'VAR' or auto-var command, got 'flag' instead",
-		},
-		{
-			input: `
-script MyScript {
-	switch (specialvar(foo, bar)) {
-	case 1:
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 9, Utf8CharStart: 9, CharEnd: 29, Utf8CharEnd: 29, Message: "auto-var command specialvar has an arg position of 2, but only 2 arguments were provided"},
-			expectedErrorMsg: "line 3: auto-var command specialvar has an arg position of 2, but only 2 arguments were provided",
-		},
-		{
-			input: `
-script MyScript {
-	switch (var FLéG_1) {
-	case 1:
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 9, Utf8CharStart: 9, CharEnd: 20, Utf8CharEnd: 19, Message: "missing '(' after var operator. Got 'FLéG_1` instead"},
-			expectedErrorMsg: "line 3: missing '(' after var operator. Got 'FLéG_1` instead",
-		},
-		{
-			input: `
-script MyScript {
-	switch (var(FLAG_1 + 2`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 1, Utf8CharStart: 1, CharEnd: 7, Utf8CharEnd: 7, Message: "missing closing parenthesis of switch statement value"},
-			expectedErrorMsg: "line 3: missing closing parenthesis of switch statement value",
-		},
-		{
-			input: `
-script MyScript {
-	switch (var(FLAG_1))
-	case 1:
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 4, CharStart: 20, Utf8CharStart: 20, CharEnd: 5, Utf8CharEnd: 5, Message: "missing opening curly brace of switch statement"},
-			expectedErrorMsg: "line 3: missing opening curly brace of switch statement",
-		},
-		{
-			input: `
-script MyScript {
-	switch (var(FLAG_1)) {
-	case 1:
-	case 2:
-		foo
-	case 1:
-		bar
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 7, LineNumberEnd: 7, CharStart: 1, Utf8CharStart: 1, CharEnd: 8, Utf8CharEnd: 8, Message: "duplicate switch cases detected for case '1'"},
-			expectedErrorMsg: "line 7: duplicate switch cases detected for case '1'",
-		},
-		{
-			input: `
-script MyScript {
-	switch (var(FLAG_1)) {
-	case 2:
-		foo
-	default
-		baz
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 6, LineNumberEnd: 6, CharStart: 1, Utf8CharStart: 1, CharEnd: 8, Utf8CharEnd: 8, Message: "missing `:` after default"},
-			expectedErrorMsg: "line 6: missing `:` after default",
-		},
-		{
-			input: `
-script MyScript {
-	switch (var(FLAG_1)) {
-	case 2:
-	case 7
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 5, LineNumberEnd: 5, CharStart: 1, Utf8CharStart: 1, CharEnd: 5, Utf8CharEnd: 5, Message: "missing `:` after 'case'"},
-			expectedErrorMsg: "line 5: missing `:` after 'case'",
-		},
-		{
-			input: `
-script MyScript {
-	switch (var(FLAG_1)) {
-		foo
-	}`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 2, Utf8CharStart: 2, CharEnd: 5, Utf8CharEnd: 5, Message: "invalid start of switch case 'foo'. Expected 'case' or 'default'"},
-			expectedErrorMsg: "line 4: invalid start of switch case 'foo'. Expected 'case' or 'default'",
-		},
-		{
-			input: `
-script MyScript {
-	switch (var(FLAG_1)) {
-	}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 4, CharStart: 1, Utf8CharStart: 1, CharEnd: 2, Utf8CharEnd: 2, Message: "switch statement has no cases or default case"},
-			expectedErrorMsg: "line 3: switch statement has no cases or default case",
-		},
-		{
-			input: `
-script MyScript {
-	if var(FLAG_1)) {
-	}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 1, Utf8CharStart: 1, CharEnd: 7, Utf8CharEnd: 7, Message: "missing '(' to start boolean expression"},
-			expectedErrorMsg: "line 3: missing '(' to start boolean expression",
-		},
-		{
-			input: `
-script MyScript {
-	if (var(FLAG_1) ||) {
-	}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 19, Utf8CharStart: 19, CharEnd: 20, Utf8CharEnd: 20, Message: "left side of binary expression must be var(), flag(), defeated(), or autovar command. Instead, found ')'"},
-			expectedErrorMsg: "line 3: left side of binary expression must be var(), flag(), defeated(), or autovar command. Instead, found ')'",
-		},
-		{
-			input: `
-script MyScript {
-	if (var(FLAG_1))
-		foo
-	}`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 2, Utf8CharStart: 2, CharEnd: 5, Utf8CharEnd: 5, Message: "expected next token to be '{', got 'foo' instead"},
-			expectedErrorMsg: "line 4: expected next token to be '{', got 'foo' instead",
-		},
-		{
-			input: `
-script MyScript {
-	if (var(FLAG_1) && (var(VAR_1) == 1 {
-		foo
-	}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 5, CharStart: 35, Utf8CharStart: 35, CharEnd: 2, Utf8CharEnd: 2, Message: "missing ')', '&&' or '||' when evaluating 'var' operator"},
-			expectedErrorMsg: "line 3: missing ')', '&&' or '||' when evaluating 'var' operator",
-		},
-		{
-			input: `
-script MyScript {
-	if (specialvar(foo)) {
-		stuff
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 5, Utf8CharStart: 5, CharEnd: 20, Utf8CharEnd: 20, Message: "auto-var command specialvar has an arg position of 2, but only 1 arguments were provided"},
-			expectedErrorMsg: "line 3: auto-var command specialvar has an arg position of 2, but only 1 arguments were provided",
-		},
-		{
-			input: `
-script MyScript {
-	if (var{FLAG_1) {
-		foo
-	}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 5, Utf8CharStart: 5, CharEnd: 9, Utf8CharEnd: 9, Message: "missing opening parenthesis for condition operator 'VAR'"},
-			expectedErrorMsg: "line 3: missing opening parenthesis for condition operator 'VAR'",
-		},
-		{
-			input: `
-script MyScript {
-	if (flag{FLAG_1) {
-		foo
-	}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 5, Utf8CharStart: 5, CharEnd: 10, Utf8CharEnd: 10, Message: "missing opening parenthesis for condition operator 'FLAG'"},
-			expectedErrorMsg: "line 3: missing opening parenthesis for condition operator 'FLAG'",
-		},
-		{
-			input: `
-script MyScript {
-	if (flag()) {
-		foo
-	}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 5, Utf8CharStart: 5, CharEnd: 11, Utf8CharEnd: 11, Message: "missing value for condition operator 'FLAG'"},
-			expectedErrorMsg: "line 3: missing value for condition operator 'FLAG'",
-		},
-		{
-			input: `
-script MyScript {
-	foo(sdfa
-	bar()
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 1, Utf8CharStart: 1, CharEnd: 4, Utf8CharEnd: 4, Message: "missing closing parenthesis for command 'foo'"},
-			expectedErrorMsg: "line 3: missing closing parenthesis for command 'foo'",
-		},
-		{
-			input: `
-script MyScript {
-	if (flag(FLAG_1)) {
-		foo
-	} elif (fla(FLAG_2)) {
-		bar
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 5, LineNumberEnd: 5, CharStart: 9, Utf8CharStart: 9, CharEnd: 12, Utf8CharEnd: 12, Message: "left side of binary expression must be var(), flag(), defeated(), or autovar command. Instead, found 'fla'"},
-			expectedErrorMsg: "line 5: left side of binary expression must be var(), flag(), defeated(), or autovar command. Instead, found 'fla'",
-		},
-		{
-			input: `
-script MyScript {
-	if (flag(FLAG_1)) {
-		foo
-	} else {
-		else
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 6, LineNumberEnd: 6, CharStart: 2, Utf8CharStart: 2, CharEnd: 6, Utf8CharEnd: 6, Message: "could not parse statement for 'else'"},
-			expectedErrorMsg: "line 6: could not parse statement for 'else'",
-		},
-		{
-			input: `
-script MyScript {
-	do {
-		continue
-		break
-	} while (flag(FLAG_1))
-}`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 2, Utf8CharStart: 2, CharEnd: 10, Utf8CharEnd: 10, Message: "'continue' must be the last statement in block scope"},
-			expectedErrorMsg: "line 4: 'continue' must be the last statement in block scope",
-		},
-		{
-			input: `
-script MyScript {
-	do {
-		continue
-	} while (flag(FLAG_1) == 45)
-}`,
-			expectedError:    ParseError{LineNumberStart: 5, LineNumberEnd: 5, CharStart: 26, Utf8CharStart: 26, CharEnd: 28, Utf8CharEnd: 28, Message: "invalid flag comparison value '45'. Only TRUE and FALSE are allowed"},
-			expectedErrorMsg: "line 5: invalid flag comparison value '45'. Only TRUE and FALSE are allowed",
-		},
-		{
-			input: `
-script MyScript {
-	switch (var(VAR_1)) {
-	default:
-		foo
-	case 1:
-		bar
-	default:
-		baz
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 8, LineNumberEnd: 8, CharStart: 1, Utf8CharStart: 1, CharEnd: 8, Utf8CharEnd: 8, Message: "multiple `default` cases found in switch statement. Only one `default` case is allowed"},
-			expectedErrorMsg: "line 8: multiple `default` cases found in switch statement. Only one `default` case is allowed",
-		},
-		{
-			input: `
-script MyScript {
-	switch (var(VAR_1)) {
-	case 1:
-		bar
-	default:
-		baz
-		continue
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 8, LineNumberEnd: 8, CharStart: 2, Utf8CharStart: 2, CharEnd: 10, Utf8CharEnd: 10, Message: "'continue' statement outside of any continue-able scope"},
-			expectedErrorMsg: "line 8: 'continue' statement outside of any continue-able scope",
-		},
-		{
-			input: `
-script MyScript {
-	while ((flag(FLAG_1) {
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 8, Utf8CharStart: 8, CharEnd: 23, Utf8CharEnd: 23, Message: "missing closing ')' for nested boolean expression"},
-			expectedErrorMsg: "line 3: missing closing ')' for nested boolean expression",
-		},
-		{
-			input: `
-script MyScript {
-	while (flag(FLAG_1 {
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 8, Utf8CharStart: 8, CharEnd: 12, Utf8CharEnd: 12, Message: "missing closing ')' for condition operator value"},
-			expectedErrorMsg: "line 3: missing closing ')' for condition operator value",
-		},
-		{
-			input: `
-script MyScript {
-	while (flag(FLAG_1) == ) {
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 21, Utf8CharStart: 21, CharEnd: 25, Utf8CharEnd: 25, Message: "missing comparison value for flag operator"},
-			expectedErrorMsg: "line 3: missing comparison value for flag operator",
-		},
-		{
-			input: `
-script MyScript {
-	while (var(VAR_1) == ) {
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 19, Utf8CharStart: 19, CharEnd: 23, Utf8CharEnd: 23, Message: "missing comparison value for var operator"},
-			expectedErrorMsg: "line 3: missing comparison value for var operator",
-		},
-		{
-			input: `
-script MyScript {
-	if (defeated(TRAINER_FOO) == ) {
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 27, Utf8CharStart: 27, CharEnd: 31, Utf8CharEnd: 31, Message: "missing comparison value for defeated operator"},
-			expectedErrorMsg: "line 3: missing comparison value for defeated operator",
-		},
-		{
-			input: `
-script MyScript {
-	while (var(VAR_1) == 1 && flag(FLAG_1) == true && flag()) {
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 51, Utf8CharStart: 51, CharEnd: 57, Utf8CharEnd: 57, Message: "missing value for condition operator 'FLAG'"},
-			expectedErrorMsg: "line 3: missing value for condition operator 'FLAG'",
-		},
-		{
-			input: `
-text {
-	"MyText$"
-}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 2, CharStart: 0, Utf8CharStart: 0, CharEnd: 6, Utf8CharEnd: 6, Message: "missing name for text statement"},
-			expectedErrorMsg: "line 2: missing name for text statement",
-		},
-		{
-			input: `
-text Text1
-	"MyText$"
-}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 3, CharStart: 0, Utf8CharStart: 0, CharEnd: 10, Utf8CharEnd: 10, Message: "missing opening curly brace for text 'Text1'"},
-			expectedErrorMsg: "line 2: missing opening curly brace for text 'Text1'",
-		},
-		{
-			input: `
-text Text1 {
-	nottext
-	"MyText$"
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 1, Utf8CharStart: 1, CharEnd: 8, Utf8CharEnd: 8, Message: "body of text statement must be a string or formatted string. Got 'nottext' instead"},
-			expectedErrorMsg: "line 3: body of text statement must be a string or formatted string. Got 'nottext' instead",
-		},
-		{
-			input: `
-text Text1 {
-	"MyText$"
-	notcurlybrace
-}`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 1, Utf8CharStart: 1, CharEnd: 14, Utf8CharEnd: 14, Message: "expected closing curly brace for text. Got 'notcurlybrace' instead"},
-			expectedErrorMsg: "line 4: expected closing curly brace for text. Got 'notcurlybrace' instead",
-		},
-		{
-			input: `
-script Script1 {
-	msgbox("Hello")
-}
-text Script1_Text_0 {
-	"MyText$"
-}`,
-			expectedError:    ParseError{LineNumberStart: 5, LineNumberEnd: 5, CharStart: 0, Utf8CharStart: 0, CharEnd: 4, Utf8CharEnd: 4, Message: "duplicate text label 'Script1_Text_0'. Choose a unique label that won't clash with the auto-generated text labels"},
-			expectedErrorMsg: "line 5: duplicate text label 'Script1_Text_0'. Choose a unique label that won't clash with the auto-generated text labels",
-		},
-		{
-			input: `
-script Script1 {
-	applymovent(moves(walk_up))
-}
-movement Script1_Movement_0 {
-	walk_down
-}`,
-			expectedError:    ParseError{LineNumberStart: 5, LineNumberEnd: 5, CharStart: 0, Utf8CharStart: 0, CharEnd: 8, Utf8CharEnd: 8, Message: "duplicate movement label 'Script1_Movement_0'. Choose a unique label that won't clash with the auto-generated movement labels"},
-			expectedErrorMsg: "line 5: duplicate movement label 'Script1_Movement_0'. Choose a unique label that won't clash with the auto-generated movement labels",
-		},
-		{
-			input: `
-script Script1 {
-	applymovent(moves walk_up)
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 13, Utf8CharStart: 13, CharEnd: 18, Utf8CharEnd: 18, Message: "moves operator must begin with an open parenthesis '('"},
-			expectedErrorMsg: "line 3: moves operator must begin with an open parenthesis '('",
-		},
-		{
-			input: `
-script Script1 {
-	applymovent(moves(*))
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 19, Utf8CharStart: 19, CharEnd: 20, Utf8CharEnd: 20, Message: "expected movement command, but got '*' instead"},
-			expectedErrorMsg: "line 3: expected movement command, but got '*' instead",
-		},
-		{
-			input: `
-movement {
-
-}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 2, CharStart: 0, Utf8CharStart: 0, CharEnd: 10, Utf8CharEnd: 10, Message: "missing name for movement statement"},
-			expectedErrorMsg: "line 2: missing name for movement statement",
-		},
-		{
-			input: `
-mart {
-
-}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 2, CharStart: 0, Utf8CharStart: 0, CharEnd: 6, Utf8CharEnd: 6, Message: "missing name for mart statement"},
-			expectedErrorMsg: "line 2: missing name for mart statement",
-		},
-		{
-			input: `
-movement Foo
-	walk_up
-}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 3, CharStart: 0, Utf8CharStart: 0, CharEnd: 8, Utf8CharEnd: 8, Message: "missing opening curly brace for movement 'Foo'"},
-			expectedErrorMsg: "line 2: missing opening curly brace for movement 'Foo'",
-		},
-		{
-			input: `
-mart FooMart
-	walk_down
-}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 3, CharStart: 0, Utf8CharStart: 0, CharEnd: 10, Utf8CharEnd: 10, Message: "missing opening curly brace for mart 'FooMart'"},
-			expectedErrorMsg: "line 2: missing opening curly brace for mart 'FooMart'",
-		},
-		{
-			input: `
-mart Foo {
-	ITEM_FOO
-	ITEM_BAR * 2
-}`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 10, Utf8CharStart: 10, CharEnd: 11, Utf8CharEnd: 11, Message: "expected mart item, but got '*' instead"},
-			expectedErrorMsg: "line 4: expected mart item, but got '*' instead",
-		},
-		{
-			input: `
-movement Foo {
-	+
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 1, Utf8CharStart: 1, CharEnd: 2, Utf8CharEnd: 2, Message: "expected movement command, but got '+' instead"},
-			expectedErrorMsg: "line 3: expected movement command, but got '+' instead",
-		},
-		{
-			input: `
-movement Foo {
-	walk_up * walk_down
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 11, Utf8CharStart: 11, CharEnd: 20, Utf8CharEnd: 20, Message: "expected mulplier number for movement command, but got 'walk_down' instead"},
-			expectedErrorMsg: "line 3: expected mulplier number for movement command, but got 'walk_down' instead",
-		},
-		{
-			input: `
-movement Foo {
-	walk_up * 999999999999999999999999999999999
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 11, Utf8CharStart: 11, CharEnd: 44, Utf8CharEnd: 44, Message: "invalid movement mulplier integer '999999999999999999999999999999999': strconv.ParseInt: parsing \"999999999999999999999999999999999\": value out of range"},
-			expectedErrorMsg: "line 3: invalid movement mulplier integer '999999999999999999999999999999999': strconv.ParseInt: parsing \"999999999999999999999999999999999\": value out of range",
-		},
-		{
-			input: `
-movement Foo {
-	walk_up * 10000
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 11, Utf8CharStart: 11, CharEnd: 16, Utf8CharEnd: 16, Message: "movement mulplier '10000' is too large. Maximum is 9999"},
-			expectedErrorMsg: "line 3: movement mulplier '10000' is too large. Maximum is 9999",
-		},
-		{
-			input: `
-movement Foo {
-	walk_up * 0
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 11, Utf8CharStart: 11, CharEnd: 12, Utf8CharEnd: 12, Message: "movement mulplier must be a positive integer, but got '0' instead"},
-			expectedErrorMsg: "line 3: movement mulplier must be a positive integer, but got '0' instead",
-		},
-		{
-			input: `
-movement Foo {
-	walk_up * -2
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 11, Utf8CharStart: 11, CharEnd: 13, Utf8CharEnd: 13, Message: "movement mulplier must be a positive integer, but got '-2' instead"},
-			expectedErrorMsg: "line 3: movement mulplier must be a positive integer, but got '-2' instead",
-		},
-		{
-			input: `
-text Foo {
-	format asdf
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 1, Utf8CharStart: 1, CharEnd: 12, Utf8CharEnd: 12, Message: "format operator must begin with an open parenthesis '('"},
-			expectedErrorMsg: "line 3: format operator must begin with an open parenthesis '('",
-		},
-		{
-			input: `
-text Foo {
-	format()
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 8, Utf8CharStart: 8, CharEnd: 9, Utf8CharEnd: 9, Message: "invalid format() argument ')'. Expected a string literal"},
-			expectedErrorMsg: "line 3: invalid format() argument ')'. Expected a string literal",
-		},
-		{
-			input: `
-text Foo {
-	format("auto
-			string")
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 4, CharStart: 8, Utf8CharStart: 8, CharEnd: 10, Utf8CharEnd: 10, Message: "auto strings cannot be used with format()"},
-			expectedErrorMsg: "line 3: auto strings cannot be used with format()",
-		},
-		{
-			input: `
-text Foo {
-	format("Hi", )
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 14, Utf8CharStart: 14, CharEnd: 15, Utf8CharEnd: 15, Message: "invalid format() parameter ')'"},
-			expectedErrorMsg: "line 3: invalid format() parameter ')'",
-		},
-		{
-			input: `
-text Foo {
-	format("Hi"
-}`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 0, Utf8CharStart: 0, CharEnd: 1, Utf8CharEnd: 1, Message: "missing closing parenthesis ')' for format()"},
-			expectedErrorMsg: "line 4: missing closing parenthesis ')' for format()",
-		},
-		{
-			input: `
-text Foo {
-	format("Hi", invalid=5)
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 14, Utf8CharStart: 14, CharEnd: 21, Utf8CharEnd: 21, Message: "invalid format() named parameter 'invalid'"},
-			expectedErrorMsg: "line 3: invalid format() named parameter 'invalid'",
-		},
-		{
-			input: `
-text Foo {
-	format("Hi", numLines 5)
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 23, Utf8CharStart: 23, CharEnd: 24, Utf8CharEnd: 24, Message: "missing '=' after format() named parameter 'numLines'"},
-			expectedErrorMsg: "line 3: missing '=' after format() named parameter 'numLines'",
-		},
-		{
-			input: `
-text Foo {
-	format("Hi", fontId=5)
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 21, Utf8CharStart: 21, CharEnd: 22, Utf8CharEnd: 22, Message: "invalid fontId '5'. Expected string"},
-			expectedErrorMsg: "line 3: invalid fontId '5'. Expected string",
-		},
-		{
-			input: `
-text Foo {
-	format("Hi", maxLineLength="hi")
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 28, Utf8CharStart: 28, CharEnd: 32, Utf8CharEnd: 32, Message: "invalid maxLineLength 'hi'. Expected integer"},
-			expectedErrorMsg: "line 3: invalid maxLineLength 'hi'. Expected integer",
-		},
-		{
-			input: `
-text Foo {
-	format("Hi", numLines="hi")
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 23, Utf8CharStart: 23, CharEnd: 27, Utf8CharEnd: 27, Message: "invalid numLines 'hi'. Expected integer"},
-			expectedErrorMsg: "line 3: invalid numLines 'hi'. Expected integer",
-		},
-		{
-			input: `
-text Foo {
-	format("Hi", cursorOverlapWidth="hi")
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 33, Utf8CharStart: 33, CharEnd: 37, Utf8CharEnd: 37, Message: "invalid cursorOverlapWidth 'hi'. Expected integer"},
-			expectedErrorMsg: "line 3: invalid cursorOverlapWidth 'hi'. Expected integer",
-		},
-		{
-			input: `
-text Foo {
-	format("Hi", "TEST", "NOT_AN_INT")
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 22, Utf8CharStart: 22, CharEnd: 34, Utf8CharEnd: 34, Message: "invalid format() maxLineLength 'NOT_AN_INT'. Expected integer"},
-			expectedErrorMsg: "line 3: invalid format() maxLineLength 'NOT_AN_INT'. Expected integer",
-		},
-		{
-			input: `
-text Foo {
-	format("Hi", 100, 42)
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 19, Utf8CharStart: 19, CharEnd: 21, Utf8CharEnd: 21, Message: "invalid format() fontId '42'. Expected string"},
-			expectedErrorMsg: "line 3: invalid format() fontId '42'. Expected string",
-		},
-		{
-			input: `
-script Foo {
-	msgbox(format("Hi", ))
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 21, Utf8CharStart: 21, CharEnd: 22, Utf8CharEnd: 22, Message: "invalid format() parameter ')'"},
-			expectedErrorMsg: "line 3: invalid format() parameter ')'",
-		},
-		{
-			input: `
+// The unknown fontID error is tested here rather than in
+// tests/fixtures/parse_errors because its message lists the valid font IDs in
+// Go map order, which is random, so the message can only match a regex.
+func TestUnknownFontIDError(t *testing.T) {
+	input := `
 text Foo {
 	format("Hi", "invalidFontID")
-}`,
-			expectedError:      ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 14, Utf8CharStart: 14, CharEnd: 29, Utf8CharEnd: 29},
-			expectedErrorRegex: `line 3: unknown fontID 'invalidFontID' used in format\(\)\. List of valid fontIDs are '\[((1_latin_rse)|(1_latin_frlg)| )+\]'`,
-		},
-		{
-			input: `
-text Foo {
-	format("Hi", cursorOverlapWidth=3, 100)
-}`,
-			expectedError:      ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 36, Utf8CharStart: 36, CharEnd: 39, Utf8CharEnd: 39, Message: "invalid parameter '100'. Expected named parameter"},
-			expectedErrorRegex: `line 3: invalid parameter '100'. Expected named parameter`,
-		},
-		{
-			input: `
-text Foo {
-	format("Hi", cursorOverlapWidth=3, cursorOverlapWidth=4)
-}`,
-			expectedError:      ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 36, Utf8CharStart: 36, CharEnd: 54, Utf8CharEnd: 54, Message: "duplicate parameter 'cursorOverlapWidth'"},
-			expectedErrorRegex: `line 3: duplicate parameter 'cursorOverlapWidth'`,
-		},
-		{
-			input: `
-text Foo {
-	format("Hi", "fakeFont", fontId="otherfont)
-}`,
-			expectedError:      ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 26, Utf8CharStart: 26, CharEnd: 32, Utf8CharEnd: 32, Message: "duplicate parameter 'fontId'"},
-			expectedErrorRegex: `line 3: duplicate parameter 'fontId'`,
-		},
-		{
-			input: `
-text Foo {
-	format("Hi", 100, maxLineLength=50)
-}`,
-			expectedError:      ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 19, Utf8CharStart: 19, CharEnd: 32, Utf8CharEnd: 32, Message: "duplicate parameter 'maxLineLength'"},
-			expectedErrorRegex: `line 3: duplicate parameter 'maxLineLength'`,
-		},
-		{
-			input: `
-mapscripts {
-}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 2, CharStart: 0, Utf8CharStart: 0, CharEnd: 12, Utf8CharEnd: 12, Message: "missing name for mapscripts statement"},
-			expectedErrorMsg: "line 2: missing name for mapscripts statement",
-		},
-		{
-			input: `
-mapscripts MyMapScripts
-}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 3, CharStart: 0, Utf8CharStart: 0, CharEnd: 1, Utf8CharEnd: 1, Message: "missing opening curly brace for mapscripts 'MyMapScripts'"},
-			expectedErrorMsg: "line 2: missing opening curly brace for mapscripts 'MyMapScripts'",
-		},
-		{
-			input: `
-mapscripts MyMapScripts {
-	+
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 1, Utf8CharStart: 1, CharEnd: 2, Utf8CharEnd: 2, Message: "expected map script type, but got '+' instead"},
-			expectedErrorMsg: "line 3: expected map script type, but got '+' instead",
-		},
-		{
-			input: `
-mapscripts MyMapScripts {
-	SOME_TYPE: 5
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 12, Utf8CharStart: 12, CharEnd: 13, Utf8CharEnd: 13, Message: "expected map script label after ':', but got '5' instead"},
-			expectedErrorMsg: "line 3: expected map script label after ':', but got '5' instead",
-		},
-		{
-			input: `
-mapscripts MyMapScripts {
-	SOME_TYPE MyScript
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 11, Utf8CharStart: 11, CharEnd: 19, Utf8CharEnd: 19, Message: "expected ':', '[', or '{' after map script type 'SOME_TYPE', but got 'MyScript' instead"},
-			expectedErrorMsg: "line 3: expected ':', '[', or '{' after map script type 'SOME_TYPE', but got 'MyScript' instead",
-		},
-		{
-			input: `
-mapscripts MyMapScripts {
-	SOME_TYPE {
-		if (sdf)
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 6, Utf8CharStart: 6, CharEnd: 9, Utf8CharEnd: 9, Message: "left side of binary expression must be var(), flag(), defeated(), or autovar command. Instead, found 'sdf'"},
-			expectedErrorMsg: "line 4: left side of binary expression must be var(), flag(), defeated(), or autovar command. Instead, found 'sdf'",
-		},
-		{
-			input: `
-mapscripts MyMapScripts {
-	SOME_TYPE [
-		VAR_TEMP
-	]
-}`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 2, Utf8CharStart: 2, CharEnd: 10, Utf8CharEnd: 10, Message: "missing ',' to specify map script table entry comparison value"},
-			expectedErrorMsg: "line 4: missing ',' to specify map script table entry comparison value",
-		},
-		{
-			input: `
-mapscripts MyMapScripts {
-	SOME_TYPE [
-		VAR_TEMP, : Foo
-	]
-}`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 2, Utf8CharStart: 2, CharEnd: 13, Utf8CharEnd: 13, Message: "expected comparison value for map script table entry, but it was empty"},
-			expectedErrorMsg: "line 4: expected comparison value for map script table entry, but it was empty",
-		},
-		{
-			input: `
-mapscripts MyMapScripts {
-	SOME_TYPE [
-		VAR_TEMP, FOO
-	]
-}`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 2, Utf8CharStart: 2, CharEnd: 15, Utf8CharEnd: 15, Message: "missing ':' or '{' to specify map script table entry"},
-			expectedErrorMsg: "line 4: missing ':' or '{' to specify map script table entry",
-		},
-		{
-			input: `
-mapscripts MyMapScripts {
-	SOME_TYPE [
-		, FOO: Foo Script
-	]
-}`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 2, Utf8CharStart: 2, CharEnd: 3, Utf8CharEnd: 3, Message: "expected condition for map script table entry, but it was empty"},
-			expectedErrorMsg: "line 4: expected condition for map script table entry, but it was empty",
-		},
-		{
-			input: `
-mapscripts MyMapScripts {
-	SOME_TYPE [
-		VAR_TEMP, 1: 5
-	]
-}`,
-			expectedError:    ParseError{LineNumberStart: 4, LineNumberEnd: 4, CharStart: 15, Utf8CharStart: 15, CharEnd: 16, Utf8CharEnd: 16, Message: "expected map script label after ':', but got '5' instead"},
-			expectedErrorMsg: "line 4: expected map script label after ':', but got '5' instead",
-		},
-		{
-			input: `
-mapscripts MyMapScripts {
-	SOME_TYPE [
-		VAR_TEMP, 1 {
-			msgbox(
-		}
-	]
-}`,
-			expectedError:    ParseError{LineNumberStart: 5, LineNumberEnd: 5, CharStart: 3, Utf8CharStart: 3, CharEnd: 9, Utf8CharEnd: 9, Message: "missing closing parenthesis for command 'msgbox'"},
-			expectedErrorMsg: "line 5: missing closing parenthesis for command 'msgbox'",
-		},
-		{
-			input: `
-script(asdf) MyScript {}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 2, CharStart: 7, Utf8CharStart: 7, CharEnd: 11, Utf8CharEnd: 11, Message: "scope modifier must be 'global' or 'local', but got 'asdf' instead"},
-			expectedErrorMsg: "line 2: scope modifier must be 'global' or 'local', but got 'asdf' instead",
-		},
-		{
-			input: `
-script(local MyScript {}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 2, CharStart: 7, Utf8CharStart: 7, CharEnd: 12, Utf8CharEnd: 12, Message: "missing ')' after scope modifier. Got 'MyScript' instead"},
-			expectedErrorMsg: "line 2: missing ')' after scope modifier. Got 'MyScript' instead",
-		},
-		{
-			input: `
-text(local MyText {"test"}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 2, CharStart: 5, Utf8CharStart: 5, CharEnd: 10, Utf8CharEnd: 10, Message: "missing ')' after scope modifier. Got 'MyText' instead"},
-			expectedErrorMsg: "line 2: missing ')' after scope modifier. Got 'MyText' instead",
-		},
-		{
-			input: `
-movement() MyMovement {walk_left}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 2, CharStart: 9, Utf8CharStart: 9, CharEnd: 10, Utf8CharEnd: 10, Message: "scope modifier must be 'global' or 'local', but got ')' instead"},
-			expectedErrorMsg: "line 2: scope modifier must be 'global' or 'local', but got ')' instead",
-		},
-		{
-			input: `
-mart() MyMart {ITEM_FOO}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 2, CharStart: 5, Utf8CharStart: 5, CharEnd: 6, Utf8CharEnd: 6, Message: "scope modifier must be 'global' or 'local', but got ')' instead"},
-			expectedErrorMsg: "line 2: scope modifier must be 'global' or 'local', but got ')' instead",
-		},
-		{
-			input: `
-mapscripts() MyMapScripts {}`,
-			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 2, CharStart: 11, Utf8CharStart: 11, CharEnd: 12, Utf8CharEnd: 12, Message: "scope modifier must be 'global' or 'local', but got ')' instead"},
-			expectedErrorMsg: "line 2: scope modifier must be 'global' or 'local', but got ')' instead",
-		},
-		{
-			input:            `const 45`,
-			expectedError:    ParseError{LineNumberStart: 1, LineNumberEnd: 1, CharStart: 6, Utf8CharStart: 6, CharEnd: 8, Utf8CharEnd: 8, Message: "expected identifier after const, but got '45' instead"},
-			expectedErrorMsg: "line 1: expected identifier after const, but got '45' instead",
-		},
-		{
-			input:            `const FOO`,
-			expectedError:    ParseError{LineNumberStart: 1, LineNumberEnd: 1, CharStart: 6, Utf8CharStart: 6, CharEnd: 9, Utf8CharEnd: 9, Message: "missing equals sign after const name 'FOO'"},
-			expectedErrorMsg: "line 1: missing equals sign after const name 'FOO'",
-		},
-		{
-			input:            `const FOO = 4 const FOO = 5`,
-			expectedError:    ParseError{LineNumberStart: 1, LineNumberEnd: 1, CharStart: 20, Utf8CharStart: 20, CharEnd: 23, Utf8CharEnd: 23, Message: "duplicate const 'FOO'. Must use unique const names"},
-			expectedErrorMsg: "line 1: duplicate const 'FOO'. Must use unique const names",
-		},
-		{
-			input:            `const FOO = `,
-			expectedError:    ParseError{LineNumberStart: 1, LineNumberEnd: 1, CharStart: 0, Utf8CharStart: 0, CharEnd: 11, Utf8CharEnd: 11, Message: "missing value for const 'FOO'"},
-			expectedErrorMsg: "line 1: missing value for const 'FOO'",
-		},
-		{
-			input: `const FOO =
-script MyScript {}`,
-			expectedError:    ParseError{LineNumberStart: 1, LineNumberEnd: 1, CharStart: 0, Utf8CharStart: 0, CharEnd: 11, Utf8CharEnd: 11, Message: "missing value for const 'FOO'"},
-			expectedErrorMsg: "line 1: missing value for const 'FOO'",
-		},
-		{
-			input: `
-script MyScript {
-	if (var(VAR_1) != value 4)) {
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 25, Utf8CharStart: 25, CharEnd: 26, Utf8CharEnd: 26, Message: "expected next token to be '(', got '4' instead"},
-			expectedErrorMsg: "line 3: expected next token to be '(', got '4' instead",
-		},
-		{
-			input: `
-script MyScript {
-	if (var(VAR_1) != value(4 {
-		foo
-	}
-}`,
-			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 19, Utf8CharStart: 19, CharEnd: 24, Utf8CharEnd: 24, Message: "missing ')' when evaluating 'value'"},
-			expectedErrorMsg: "line 3: missing ')' when evaluating 'value'",
-		},
-	}
-
-	for _, test := range tests {
-		testForParseError(t, test.input, test.expectedError, test.expectedErrorMsg, test.expectedErrorRegex)
-	}
-}
-
-var two = 2
-
-func testForParseError(t *testing.T, input string, expectedError ParseError, expectedErrorMsg, expectedErrorRegex string) {
+}`
 	l := lexer.New(input)
 	p := New(l, CommandConfig{
 		AutoVarCommands: map[string]AutoVarCommand{
@@ -2392,39 +1390,185 @@ func testForParseError(t *testing.T, input string, expectedError ParseError, exp
 	}, "../font_config.json", "", 0, nil)
 	_, err := p.ParseProgram()
 	if err == nil {
-		t.Fatalf("Expected error '%s', but no error occurred", expectedError)
+		t.Fatal("expected an unknown fontID error, but no error occurred")
 	}
-	var parseErr ParseError
-	if !errors.As(err, &parseErr) {
-		t.Fatalf("Expected ParseError type, but got '%s'", err.Error())
+	parseErr, ok := err.(ParseError)
+	if !ok {
+		t.Fatalf("expected a ParseError, but got %T '%s'", err, err.Error())
 	}
-	if parseErr.CharEnd != expectedError.CharEnd || parseErr.CharStart != expectedError.CharStart ||
-		parseErr.LineNumberEnd != expectedError.LineNumberEnd || parseErr.LineNumberStart != expectedError.LineNumberStart {
-		t.Fatalf("Expected error:\n\n%s\n\nbut got\n\n%v", prettyPrintParseError(expectedError), prettyPrintParseError(parseErr))
+	got := []int{parseErr.LineNumberStart, parseErr.LineNumberEnd, parseErr.CharStart, parseErr.CharEnd, parseErr.Utf8CharStart, parseErr.Utf8CharEnd}
+	expected := []int{3, 3, 14, 29, 14, 29}
+	if fmt.Sprint(got) != fmt.Sprint(expected) {
+		t.Errorf("line_start, line_end, char_start, char_end, utf8_char_start, utf8_char_end: expected %v, got %v", expected, got)
 	}
-	if expectedErrorMsg != "" && expectedErrorRegex == "" {
-		if err.Error() != expectedErrorMsg {
-			t.Fatalf("Expected error message '%s', but got '%s'", expectedErrorMsg, err.Error())
+	// font_config.json has two fonts, so there are two possible orders.
+	pattern := `^unknown fontID 'invalidFontID' used in format\(\)\. List of valid fontIDs are '\[(1_latin_rse 1_latin_frlg|1_latin_frlg 1_latin_rse)\]'$`
+	if matched, _ := regexp.MatchString(pattern, parseErr.Message); !matched {
+		t.Errorf("message: expected to match %s, got '%s'", pattern, parseErr.Message)
+	}
+}
+
+// The parse error test cases live in tests/fixtures/parse_errors, one
+// directory per case, so that the Go and C++ implementations are checked
+// against the same files. See tests/fixtures/README.md for the layout.
+const parseErrorFixturesDir = "../tests/fixtures/parse_errors"
+
+// two exists because VarNameArgPosition takes a pointer.
+var two = 2
+
+func TestParseErrorFixtures(t *testing.T) {
+	entries, err := os.ReadDir(parseErrorFixturesDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatalf("no test cases found in %s", parseErrorFixturesDir)
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			t.Errorf("unexpected file %s in %s; every case must be a directory", entry.Name(), parseErrorFixturesDir)
+			continue
 		}
+		t.Run(entry.Name(), func(t *testing.T) {
+			runParseErrorFixture(t, filepath.Join(parseErrorFixturesDir, entry.Name()))
+		})
 	}
-	if expectedErrorRegex != "" {
-		isMatch, _ := regexp.MatchString(expectedErrorRegex, err.Error())
-		if !isMatch {
-			t.Fatalf("Expected error to match regex '%s', but got '%s'", expectedErrorRegex, err.Error())
+}
+
+// runParseErrorFixture parses a case's input.pory and checks that it fails
+// with exactly the ParseError described by expected_error.txt.
+func runParseErrorFixture(t *testing.T, dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A case directory holds exactly these two files.
+	files := map[string]bool{}
+	for _, entry := range entries {
+		if entry.Name() != "input.pory" && entry.Name() != "expected_error.txt" {
+			t.Fatalf("unexpected file %s in case directory", entry.Name())
+		}
+		files[entry.Name()] = true
+	}
+	if !files["input.pory"] {
+		t.Fatal("case has no input.pory")
+	}
+	if !files["expected_error.txt"] {
+		t.Fatal("case has no expected_error.txt")
+	}
+
+	expected := parseExpectedError(t, readFixture(t, dir, "expected_error.txt"))
+	// Every case is parsed with the configuration given in the README.
+	l := lexer.New(readFixture(t, dir, "input.pory"))
+	p := New(l, CommandConfig{
+		AutoVarCommands: map[string]AutoVarCommand{
+			"specialvar": {VarNameArgPosition: &two},
+		},
+	}, "../font_config.json", "", 0, nil)
+	_, err = p.ParseProgram()
+	if err == nil {
+		t.Fatalf("expected error '%s', but no error occurred", expected.Message)
+	}
+	parseErr, ok := err.(ParseError)
+	if !ok {
+		t.Fatalf("expected a ParseError, but got %T '%s'", err, err.Error())
+	}
+	expectedText := fmt.Sprintf("line %d: %s", expected.LineNumberStart, expected.Message)
+	if err.Error() != expectedText {
+		t.Errorf("error text: expected '%s', got '%s'", expectedText, err.Error())
+	}
+	if parseErr.Message != expected.Message {
+		t.Errorf("message: expected '%s', got '%s'", expected.Message, parseErr.Message)
+	}
+	positions := []struct {
+		key           string
+		expected, got int
+	}{
+		{"line_start", expected.LineNumberStart, parseErr.LineNumberStart},
+		{"line_end", expected.LineNumberEnd, parseErr.LineNumberEnd},
+		{"char_start", expected.CharStart, parseErr.CharStart},
+		{"char_end", expected.CharEnd, parseErr.CharEnd},
+		{"utf8_char_start", expected.Utf8CharStart, parseErr.Utf8CharStart},
+		{"utf8_char_end", expected.Utf8CharEnd, parseErr.Utf8CharEnd},
+	}
+	for _, position := range positions {
+		if position.got != position.expected {
+			t.Errorf("%s: expected %d, got %d", position.key, position.expected, position.got)
 		}
 	}
 }
 
-func prettyPrintParseError(e ParseError) string {
-	return fmt.Sprintf(
-		"LineNumberStart: %d\nLineNumberEnd: %d\nCharStart: %d\nUtf8CharStart: %d\nCharEnd: %d\nUtf8CharEnd: %d\nMessage: %s",
-		e.LineNumberStart,
-		e.LineNumberEnd,
-		e.CharStart,
-		e.Utf8CharStart,
-		e.CharEnd,
-		e.Utf8CharEnd,
-		e.Message)
+// parseExpectedError reads expected_error.txt, which has one key=value per
+// line. It is strict, so that a typo fails the case instead of being ignored.
+func parseExpectedError(t *testing.T, text string) ParseError {
+	if strings.Contains(text, "\r") {
+		t.Fatal("expected_error.txt contains a carriage return; use LF line endings")
+	}
+	var e ParseError
+	positions := []struct {
+		key   string
+		value *int
+	}{
+		{"line_start", &e.LineNumberStart},
+		{"line_end", &e.LineNumberEnd},
+		{"char_start", &e.CharStart},
+		{"char_end", &e.CharEnd},
+		{"utf8_char_start", &e.Utf8CharStart},
+		{"utf8_char_end", &e.Utf8CharEnd},
+	}
+	seen := map[string]bool{}
+	for _, line := range strings.Split(text, "\n") {
+		if line == "" {
+			continue
+		}
+		key, value, found := strings.Cut(line, "=")
+		if !found || value == "" {
+			t.Fatalf("expected_error.txt: expected key=value, got '%s'", line)
+		}
+		if seen[key] {
+			t.Fatalf("expected_error.txt: repeated key '%s'", line)
+		}
+		seen[key] = true
+		if key == "message" {
+			e.Message = value
+			continue
+		}
+		known := false
+		for _, position := range positions {
+			if position.key != key {
+				continue
+			}
+			known = true
+			// Digits only, since ParseInt would also accept a sign. The
+			// bound is a signed 32-bit int, so the Go and C++ runners agree.
+			n, err := strconv.ParseInt(value, 10, 32)
+			if strings.Trim(value, "0123456789") != "" || err != nil {
+				t.Fatalf("expected_error.txt: expected a non-negative 32-bit integer, got '%s'", line)
+			}
+			*position.value = int(n)
+		}
+		if !known {
+			t.Fatalf("expected_error.txt: unknown key '%s'", line)
+		}
+	}
+	if !seen["message"] {
+		t.Fatal("expected_error.txt: missing key 'message'")
+	}
+	for _, position := range positions {
+		if !seen[position.key] {
+			t.Fatalf("expected_error.txt: missing key '%s'", position.key)
+		}
+	}
+	return e
+}
+
+// readFixture returns the exact bytes of a fixture file.
+func readFixture(t *testing.T, dir, name string) string {
+	bytes, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(bytes)
 }
 
 func TestTextLineWidthWarnings(t *testing.T) {

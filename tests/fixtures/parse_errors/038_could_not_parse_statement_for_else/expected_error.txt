@@ -1,0 +1,7 @@
+message=could not parse statement for 'else'
+line_start=6
+line_end=6
+char_start=2
+char_end=6
+utf8_char_start=2
+utf8_char_end=6

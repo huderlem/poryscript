@@ -1,0 +1,6 @@
+
+script MyScript {
+	do {
+		continue
+	} while (flag(FLAG_1) == 45)
+}

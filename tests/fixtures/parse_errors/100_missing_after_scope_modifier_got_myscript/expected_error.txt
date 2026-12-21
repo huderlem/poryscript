@@ -1,0 +1,7 @@
+message=missing ')' after scope modifier. Got 'MyScript' instead
+line_start=2
+line_end=2
+char_start=7
+char_end=12
+utf8_char_start=7
+utf8_char_end=12

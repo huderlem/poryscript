@@ -1,0 +1,11 @@
+
+script MyScript {
+	switch (var(VAR_1)) {
+	default:
+		foo
+	case 1:
+		bar
+	default:
+		baz
+	}
+}

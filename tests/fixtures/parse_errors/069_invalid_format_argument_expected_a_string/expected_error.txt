@@ -1,0 +1,7 @@
+message=invalid format() argument ')'. Expected a string literal
+line_start=3
+line_end=3
+char_start=8
+char_end=9
+utf8_char_start=8
+utf8_char_end=9

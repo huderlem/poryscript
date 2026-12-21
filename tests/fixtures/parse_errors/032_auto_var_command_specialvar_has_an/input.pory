@@ -1,0 +1,6 @@
+
+script MyScript {
+	if (specialvar(foo)) {
+		stuff
+	}
+}

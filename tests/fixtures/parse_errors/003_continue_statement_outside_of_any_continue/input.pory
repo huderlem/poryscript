@@ -1,0 +1,8 @@
+
+script Script1 {
+	while (flag(FLAG_1)) {
+		somestuff
+		continue
+	}
+	continue
+}

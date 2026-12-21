@@ -1,0 +1,6 @@
+
+mapscripts MyMapScripts {
+	SOME_TYPE [
+		, FOO: Foo Script
+	]
+}

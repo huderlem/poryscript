@@ -1,0 +1,7 @@
+message=moves operator must begin with an open parenthesis '('
+line_start=3
+line_end=3
+char_start=13
+char_end=18
+utf8_char_start=13
+utf8_char_end=18

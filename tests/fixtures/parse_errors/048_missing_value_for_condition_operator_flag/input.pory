@@ -1,0 +1,6 @@
+
+script MyScript {
+	while (var(VAR_1) == 1 && flag(FLAG_1) == true && flag()) {
+		foo
+	}
+}

@@ -1,0 +1,7 @@
+message=expected mart item, but got '*' instead
+line_start=4
+line_end=4
+char_start=10
+char_end=11
+utf8_char_start=10
+utf8_char_end=11

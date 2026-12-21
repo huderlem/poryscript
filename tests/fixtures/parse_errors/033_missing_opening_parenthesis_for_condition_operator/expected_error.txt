@@ -1,0 +1,7 @@
+message=missing opening parenthesis for condition operator 'VAR'
+line_start=3
+line_end=3
+char_start=5
+char_end=9
+utf8_char_start=5
+utf8_char_end=9

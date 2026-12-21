@@ -1,0 +1,3 @@
+
+script MyScript {
+	switch (var(FLAG_1 + 2

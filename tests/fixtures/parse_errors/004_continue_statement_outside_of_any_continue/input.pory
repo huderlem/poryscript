@@ -1,0 +1,10 @@
+
+script Script1 {
+	switch (var(VAR_1)) {
+	case 1:
+		msgbox
+		break
+	case 2:
+		continue
+	}
+}

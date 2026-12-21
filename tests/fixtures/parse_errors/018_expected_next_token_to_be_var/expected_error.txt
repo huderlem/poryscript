@@ -1,0 +1,7 @@
+message=expected next token to be 'VAR' or auto-var command, got 'flag' instead
+line_start=3
+line_end=3
+char_start=9
+char_end=13
+utf8_char_start=9
+utf8_char_end=13

@@ -1,0 +1,7 @@
+message=missing end for switch case body
+line_start=3
+line_end=5
+char_start=21
+char_end=0
+utf8_char_start=21
+utf8_char_end=1

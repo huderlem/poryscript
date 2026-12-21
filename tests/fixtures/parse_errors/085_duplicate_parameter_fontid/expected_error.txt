@@ -1,0 +1,7 @@
+message=duplicate parameter 'fontId'
+line_start=3
+line_end=3
+char_start=26
+char_end=32
+utf8_char_start=26
+utf8_char_end=32

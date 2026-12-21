@@ -1,0 +1,7 @@
+message=expected identifier after const, but got '45' instead
+line_start=1
+line_end=1
+char_start=6
+char_end=8
+utf8_char_start=6
+utf8_char_end=8

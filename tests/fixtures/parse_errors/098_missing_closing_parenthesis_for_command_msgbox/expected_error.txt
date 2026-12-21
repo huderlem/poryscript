@@ -1,0 +1,7 @@
+message=missing closing parenthesis for command 'msgbox'
+line_start=5
+line_end=5
+char_start=3
+char_end=9
+utf8_char_start=3
+utf8_char_end=9

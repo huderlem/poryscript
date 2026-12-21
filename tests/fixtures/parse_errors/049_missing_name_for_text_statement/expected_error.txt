@@ -1,0 +1,7 @@
+message=missing name for text statement
+line_start=2
+line_end=2
+char_start=0
+char_end=6
+utf8_char_start=0
+utf8_char_end=6

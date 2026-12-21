@@ -1,0 +1,7 @@
+message=expected mulplier number for movement command, but got 'walk_down' instead
+line_start=3
+line_end=3
+char_start=11
+char_end=20
+utf8_char_start=11
+utf8_char_end=20

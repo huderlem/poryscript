@@ -1,0 +1,7 @@
+message=invalid flag comparison value '45'. Only TRUE and FALSE are allowed
+line_start=5
+line_end=5
+char_start=26
+char_end=28
+utf8_char_start=26
+utf8_char_end=28

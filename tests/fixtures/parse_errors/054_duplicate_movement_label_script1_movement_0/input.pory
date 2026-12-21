@@ -1,0 +1,7 @@
+
+script Script1 {
+	applymovent(moves(walk_up))
+}
+movement Script1_Movement_0 {
+	walk_down
+}

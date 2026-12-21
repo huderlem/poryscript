@@ -1,0 +1,7 @@
+message=multiple `default` cases found in switch statement. Only one `default` case is allowed
+line_start=8
+line_end=8
+char_start=1
+char_end=8
+utf8_char_start=1
+utf8_char_end=8

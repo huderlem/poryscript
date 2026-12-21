@@ -1,0 +1,7 @@
+message=missing opening curly brace of switch statement
+line_start=3
+line_end=4
+char_start=20
+char_end=5
+utf8_char_start=20
+utf8_char_end=5

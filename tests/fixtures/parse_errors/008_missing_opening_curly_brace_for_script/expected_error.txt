@@ -1,0 +1,7 @@
+message=missing opening curly brace for script 'MyScript'
+line_start=2
+line_end=3
+char_start=0
+char_end=4
+utf8_char_start=0
+utf8_char_end=4

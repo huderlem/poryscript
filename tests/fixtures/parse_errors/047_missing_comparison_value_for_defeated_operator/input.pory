@@ -1,0 +1,6 @@
+
+script MyScript {
+	if (defeated(TRAINER_FOO) == ) {
+		foo
+	}
+}

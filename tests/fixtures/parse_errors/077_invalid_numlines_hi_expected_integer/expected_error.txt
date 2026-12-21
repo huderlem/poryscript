@@ -1,0 +1,7 @@
+message=invalid numLines 'hi'. Expected integer
+line_start=3
+line_end=3
+char_start=23
+char_end=27
+utf8_char_start=23
+utf8_char_end=27

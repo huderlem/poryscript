@@ -1,0 +1,4 @@
+
+script Foo {
+	msgbox(format("Hi", ))
+}

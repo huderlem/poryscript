@@ -1,0 +1,7 @@
+
+script Script1 {
+	msgbox("Hello")
+}
+text Script1_Text_0 {
+	"MyText$"
+}

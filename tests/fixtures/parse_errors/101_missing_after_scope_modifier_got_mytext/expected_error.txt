@@ -1,0 +1,7 @@
+message=missing ')' after scope modifier. Got 'MyText' instead
+line_start=2
+line_end=2
+char_start=5
+char_end=10
+utf8_char_start=5
+utf8_char_end=10

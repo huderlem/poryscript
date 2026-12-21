@@ -1,0 +1,7 @@
+message=missing opening curly brace of do...while statement
+line_start=3
+line_end=4
+char_start=1
+char_end=5
+utf8_char_start=1
+utf8_char_end=5

@@ -1,0 +1,4 @@
+
+movement Foo {
+	walk_up * 10000
+}

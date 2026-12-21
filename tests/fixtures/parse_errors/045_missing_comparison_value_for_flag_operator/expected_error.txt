@@ -1,0 +1,7 @@
+message=missing comparison value for flag operator
+line_start=3
+line_end=3
+char_start=21
+char_end=25
+utf8_char_start=21
+utf8_char_end=25

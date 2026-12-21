@@ -1,0 +1,4 @@
+
+text Foo {
+	format("Hi", cursorOverlapWidth=3, cursorOverlapWidth=4)
+}

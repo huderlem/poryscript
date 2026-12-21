@@ -1,0 +1,6 @@
+
+script MyScript {
+	do {
+		foo
+	} (flag(FLAG_1))
+}

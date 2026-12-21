@@ -1,0 +1,7 @@
+
+script MyScript {
+	switch (var FLéG_1) {
+	case 1:
+		foo
+	}
+}

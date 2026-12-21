@@ -1,0 +1,6 @@
+
+script MyScript {
+	do
+		foo
+	while (flag(FLAG_1))
+}

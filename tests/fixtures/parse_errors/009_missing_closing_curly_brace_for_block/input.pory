@@ -1,0 +1,5 @@
+
+script MyScript {
+	if (var(VAR_1)) {
+	foo
+}
