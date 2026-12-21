@@ -13,9 +13,10 @@ version.
 
 ## Ground rules
 
-- **Port, don't redesign.** Each Go package becomes one header and one source
-  file with the same names. Function names, struct names and doc comments
-  carry over.
+- **Port, don't redesign.** Each Go file becomes one header and one source
+  file with the same base name. Function names, struct names and comments
+  carry over verbatim. Ported Go standard-library helpers live in
+  `src/goutil.h`/`.cpp`.
 - **C++17, standard library only**, plus one vendored JSON header and one
   vendored single-header test framework.
 - **Byte-identical output** to the Go binary is the acceptance gate.
@@ -50,21 +51,22 @@ The Go packages stay where they are until unit 7.1.
 
 | Unit | Scope | Status |
 |---|---|---|
-| 0.1 | `STYLE.md`: C++ conventions for this codebase | todo |
-| 0.2 | Extract emitter and formattext test cases into `tests/fixtures/`; Go tests read them from files | todo |
-| 0.3 | Differential-test script: run two poryscript binaries over a directory of `.pory` files and diff outputs | todo |
+| 0.1 | `STYLE.md`: C++ conventions for this codebase | done |
+| 0.2 | Extract emitter and formattext test cases into `tests/fixtures/`; Go tests read them from files | in review |
+| 0.3 | Differential-test script: run two poryscript binaries over a directory of `.pory` files and diff outputs. The reference is the released 3.6.1 binary, not a local Go build | todo |
 
 ### Phase 1 — Core port (poryscript)
 
 | Unit | Scope | Status |
 |---|---|---|
-| 1.1 | Build skeleton: `Makefile` targets, vendored test framework, CI job with ASan/UBSan | todo |
-| 1.2 | `token` | todo |
-| 1.3 | `lexer` + tests | todo |
-| 1.4 | `ast` | todo |
-| 1.5 | `parser` + tests (may split: top-level statements / expressions and control flow / compile-time switches) | todo |
-| 1.6 | `formattext` + font config loading + tests | todo |
-| 1.7 | `emitter` (`chunk`, `branch`, `emitter`) + fixture runner | todo |
+| 1.1 | Build skeleton: `Makefile` targets, vendored json11 and doctest, `.gitattributes` keeping `tests/` LF, CI job with ASan/UBSan | todo |
+| 1.2 | `goutil`: ported Go standard-library helpers (strings, UTF-8, generated Unicode tables, `strconv.ParseInt`, `fmtSprintf`) + tests | todo |
+| 1.3 | `token` | todo |
+| 1.4 | `lexer` + tests | todo |
+| 1.5 | `ast` | todo |
+| 1.6 | `parse_error` and `parser` + tests (may split: top-level statements / expressions and control flow / compile-time switches) | todo |
+| 1.7 | `formattext` + font config loading + tests. Blocked on the open regex decision below | todo |
+| 1.8 | `emitter` (`chunk`, `branch`, `emitter`) + fixture runner | todo |
 
 ### Phase 2 — CLI and release (poryscript)
 
@@ -120,8 +122,24 @@ The Go packages stay where they are until unit 7.1.
 - **UTF-8 positions**: the lexer tracks byte and UTF-8 character columns; pls
   depends on both.
 - **Error text**: `PORYSCRIPT ERROR: ...` messages stay identical.
+- **JSON decoding**: Go matches keys case-insensitively and rejects wrong
+  types; json11 does neither by default. Error text will differ.
+- **Unicode**: the lexer accepts any Unicode letter in identifiers, so the port
+  carries generated tables matching the Go version used for releases.
+- **`strconv.ParseInt` base-0 rules** (`0435` octal, `09` an error) and its
+  user-visible error text.
+- **Unordered output**: the "valid fontIDs" message prints in random order in
+  Go and sorted in C++.
+- **OS error text** (`open x: no such file or directory`) will not match.
 - **Regexes in pls**: Go uses RE2 syntax; `std::regex` differs. The pattern
   compiled from a variable in `parse/token.go` needs tracing before 5.2.
+
+## Open decisions
+
+- **Regex engine for user-written `textReplacements` patterns** (font config).
+  The README promises Go-flavoured regexes. `std::regex` differs: character
+  classes match bytes, so `[é]` corrupts UTF-8; `(?i)`, `(?m)` and named groups
+  throw; `$1x` expands differently. Needed before unit 1.7.
 
 ## Decision log
 
@@ -130,3 +148,8 @@ The Go packages stay where they are until unit 7.1.
 | 2026-12-21 | Rewrite poryscript-pls in C++ too, rather than leaving it on the frozen Go core. |
 | 2026-12-21 | pls stays in its own repo (the extension downloads releases from there) and keeps the 1.x version line. |
 | 2026-12-21 | pls uses a single-threaded message loop; no mutexes. |
+| 2026-12-21 | One header and source per Go file (not per package), plus `goutil` for ported standard-library helpers. |
+| 2026-12-21 | Go comments are carried over verbatim and none are invented; most Go functions have no doc comment today. |
+| 2026-12-21 | Invalid UTF-8 input prints `PORYSCRIPT ERROR: ...` and exits 1. Go panicked with a stack trace and exit code 2. |
+| 2026-12-21 | Values beyond 32 bits from user input (Go `int` is 64-bit) are an accepted divergence. |
+| 2026-12-21 | JSON keys are matched exactly, then ASCII case-insensitively. Go also folds two non-ASCII characters (Kelvin sign, long s); that gap is accepted. |

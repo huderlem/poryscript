@@ -1,0 +1,272 @@
+# C++ Style Guide
+
+This is how the C++ port of Poryscript is written. The port should read like the Go code it came from: a reviewer should be able to open `parser/parser.go` and `src/parser.cpp` side by side and follow along line by line. When this guide doesn't cover something, do what keeps the C++ closest to the Go, and add the rule here in the same change.
+
+## Toolchain
+
+- C++17 and the standard library only, plus `vendor/json11.hpp`/`vendor/json11.cpp` and `vendor/doctest.h`. Never include `<windows.h>`; it defines `TRUE`, `FALSE`, `CONST` and `TEXT` as macros, and those are token type names here.
+- The code must build with plain `make` using g++ or clang++ from MSYS2, Ubuntu LTS (WSL) and macOS.
+
+| Build | Flags | Why |
+|---|---|---|
+| Default `make` (what decomp users run) | `-std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter -Werror=format` | No other `-Werror`, so a newer compiler's new warnings never break someone's ROM build. |
+| `make DEBUG=1` and CI | the above, plus `-Werror -Wpedantic -Wold-style-cast -Wnon-virtual-dtor -g -O1` | Warnings are errors for us, not for users. |
+| CI on Linux and macOS | the above, plus `-fsanitize=address,undefined -fno-omit-frame-pointer`, and `-D_GLIBCXX_ASSERTIONS` on Linux | Catches dangling pointers and out-of-range indexing, which Go caught for us. MinGW has no ASan. |
+
+- `-Wno-unused-parameter`: Go interface implementations often ignore parameters (`jump.renderBranchConditions` ignores `enableLineMarkers`).
+- Not `-Wshadow`: it fires on the type-switch chain below, which shadows `stmt` the way Go's `if stmt, ok := ...; ok` chains do.
+- Vendored code is included with `-isystem vendor` and compiled without `-Werror`.
+
+## Files
+
+- Each Go file becomes one header and one source in `src/`, with the same base name: `token`, `lexer`, `ast`, `parse_error`, `parser`, `formattext`, `emitter`, `chunk`, `branch`, `refactor`, `main` (no header). Go standard-library helpers live in `src/goutil.h`/`.cpp`.
+- A header holds struct definitions, function declarations and constants. Every function body goes in the `.cpp`, even one-liners like `TokenLiteral()`. The only exception is `virtual ~Statement() = default;` and the other `= default` virtual destructors.
+- Header structs follow Go's order, except that a type used by value moves up above its first user (`Identifier` above `ScriptStatement`).
+- Definitions in a `.cpp` follow the Go file's order, so diffs line up. After the includes, each `.cpp` declares all of its `static` functions, in definition order.
+- An unexported (camelCase) Go function is `static` in its `.cpp`. If another file or a test calls it, it is declared instead at the bottom of the header, under `// Internal to the <package> package.`
+- Use `#pragma once`. Include what you use; use a forward declaration only to break a header cycle.
+- Include order, each group alphabetical and separated by a blank line: the file's own header; C++ standard headers (`<map>`); vendored headers (`"json11.hpp"`); project headers (`"lexer.h"`).
+- Everything is inside `namespace poryscript {` ... `}  // namespace poryscript`, not indented. Never write `using namespace`; always write `std::`.
+
+## Names
+
+- Keep every Go type, function, method, field, parameter and local name verbatim, including capitalisation and misspellings (`ScopeStatment`). Go's `New` functions become constructors. Other constructor-like functions (`NewLintParser`, `NewParseError`) keep their names and return by value.
+- Rename only when C++ forces it, and use exactly these renames:
+  - `token.EOF` becomes `EOF_TOKEN`, because `<cstdio>` defines an `EOF` macro. Its value stays `"EOF"`.
+  - `char` becomes `ch` and `operator` becomes `op`, because they are C++ keywords.
+  - Locals named after a type would hide it: `impData` becomes `resultImpData` (Go already uses that name in `parseSwitchStatement`), `chunk` becomes `curChunk`, `jump` becomes `branchJump`, and `options` becomes `opts`.
+- When a field has the same name as its type (`Token Token`, `Type Type`, `Fonts Fonts`), spell the type `poryscript::Token`, inside that struct too. Unqualified, g++ rejects it: "changes meaning of 'Token'".
+- Go's receiver (`p.`, `c.`) is dropped; fields are accessed without `this->`. The exception is a function that also has a local or parameter with the same name as a field. There, write `this->field` for every Go `recv.field` in that function. Known cases: `chunk::splitChunkForBranch` (`returnID`), `Lexer::NextToken` (`ch`) and `Parser::parseFormatStringOperator` (`maxLineLength`). Neither the compiler nor `-Wall` catches the mistake; `returnID = returnID;` compiles cleanly.
+
+```go
+returnID = newChunk.id
+c.returnID = newChunk.id
+```
+```cpp
+returnID = newChunk->id;
+this->returnID = newChunk->id;
+```
+
+## Comments
+
+- Carry over every Go comment verbatim, and add none. Most Go functions have no doc comment, and inventing them is how a port turns into slop.
+- A Go doc comment goes on the header declaration. For a `static` function, it goes on the definition in the `.cpp`. An override carries the comment Go has on that method, or none.
+- The only added comments are the ones this guide prescribes: the internal-section marker, `FromJson` doc lines, and notes about recorded divergences.
+
+## Formatting
+
+- 4 spaces, no tabs. No line-length limit: break lines where the Go breaks them.
+- Function definition braces go on their own line; that is the convention of pokeemerald's C/C++ tools, where this code lives. All other braces (`if`, `for`, `struct`, `namespace`, lambdas) stay on the same line, and `} else {` is cuddled, as in Go.
+- Always use braces on `if`/`for`/`while` bodies, even one-liners, as Go requires.
+- `T* x` and `const T& x`: the `*`/`&` attaches to the type. One declaration per line.
+
+## Types and values
+
+- Go `int` is `int`, `int64` is `int64_t`, `rune` is `char32_t`, and `byte` is `char` (cast to `unsigned char` before comparing with values above 0x7F). Go's `int` is 64-bit and C++'s is 32-bit. User input larger than 32 bits (huge `format()` widths, for example) is a recorded divergence; don't thread `int64_t` through to avoid it.
+- Indices and counts are `int`, never `size_t`. Convert at the point of use with the functional cast, mirroring Go's `int(x)`: `i == int(curChunk->statements.size()) - 1`. `-Wold-style-cast` doesn't flag that form. Never subtract from an unconverted `size()`, because an empty container underflows.
+- Initialise every scalar, both struct fields (`int LineNumber = 0;`) and locals, because Go zero-initialises and C++ doesn't.
+- Every Go type becomes a `struct` with no `public:`/`private:` sections. Go's capitalisation already marks what is internal, and Go tests reach unexported fields.
+- Go string types become an alias plus constants: `using Type = std::string;` and, in the header, `inline const Type SCRIPT = "SCRIPT";`. Unexported string constants are `static const std::string` in the `.cpp`, and integer constants are `constexpr int`. `iota` enums become unscoped `enum StringStyle { StyleAuto, StyleConcatenated, StyleSingleLine };`.
+- Go composite literals:
+  - Built straight into a field or a fresh local: assign the fields in place, one per line, in Go's order.
+  - Passed to `append`, a call or `return`: first build it in a local named `new` plus the type name (`newSourceLinePosition`, `newWarning`), then pass that. If the name is taken in that scope, wrap the build in its own `{ }` block.
+- Constructors set fields in a member-initialiser list, in declaration order (`-Wreorder` checks this), never by assignment in the body. Statements Go runs after its composite literal go in the body:
+
+```go
+l := &Lexer{input: input, lineNumber: 1}
+l.readChar()
+```
+```cpp
+Lexer::Lexer(const std::string& input)
+    : input(input), lineNumber(1)
+{
+    readChar();
+}
+```
+
+- Mark a member function `const` when it doesn't modify the object. One-argument constructors are `explicit`. Overrides say `override`.
+- `auto` is required for `std::make_unique`/`std::make_shared` initialisers. `auto*` is required for `dynamic_cast` results, and `auto` for iterators and structured bindings. Spell the type everywhere else.
+
+## Control flow
+
+- Go `switch` on a string becomes an `if`/`else if` chain in Go's case order: `case a, b:` becomes `x == a || x == b`, and `default:` becomes the final `else`. A tagless `switch` also becomes an `if` chain.
+- Go `switch` on an integer, rune or enum becomes a C++ `switch`. Every case ends in `break;` or `return`, and `case a, b:` becomes stacked labels.
+- `for {` becomes `while (true) {`, and `for cond {` becomes `while (cond) {`.
+- Go's `range` over a string yields runes, not bytes. Port it with the advance in the `for` header, so `continue` still works:
+
+```cpp
+int size = 0;
+for (int i = 0; i < int(line.size()); i += size) {
+    char32_t ch = 0;
+    std::tie(ch, size) = utf8DecodeRuneInString(line, i);
+```
+
+## Containers and strings
+
+| Go | C++ | Notes |
+|---|---|---|
+| `[]T` | `std::vector<T>` | `append(xs, ys...)` is `xs.insert(xs.end(), ys.begin(), ys.end())`. For move-only elements, use a `for` loop with `std::move`. |
+| `xs[a:b]` | `std::vector<T>(xs.begin() + a, xs.begin() + b)` | A copy. None of the Go code writes through a slice alias. |
+| `map[K]V` | `std::map<K, V>` | Ordered and deterministic. Where Go's output followed random map order (the valid fontIDs list in `FormatText`), add a comment saying C++ sorts it. |
+| `map[K]struct{}` | `std::set<K>` | |
+| struct map key (`textKey`) | a `std::pair` alias, commented with the field names | Keys need `operator<`, and we don't overload operators. |
+| `v, ok := m[k]` | `if (auto it = m.find(k); it != m.end())` | For existence only, use `m.count(k) > 0`. A key known to be present is read with `m.at(k)`. |
+| `m[k]` as a read | `m[k]`, but only where an inserted zero can't be observed | Allowed only when the map is never iterated, sized or membership-tested (`caseValues`, `jumpChunks`, `inlineTextCounts`). Read `FontConfig.Fonts` with `find` and an explicit zero fallback; an inserted entry would suppress the "unknown fontID" error. |
+| `strings.Builder` | `std::string sb;` with `sb += ...` | `Len()` is `size()`, `Reset()` is `clear()`, `String()` is `sb`. A `*strings.Builder` parameter is `std::string& sb`. |
+| `s[a:b]` on a string | `s.substr(a, b - a)` | `substr` takes a length, not an end. |
+| `len(s) > 0` | `!s.empty()` | |
+
+## Pointers and ownership
+
+Every pointer-typed Go field is listed here. A new one goes in this table first.
+
+| Go | C++ |
+|---|---|
+| `Name *Identifier` (every statement) | `Identifier` by value; nothing checks it for nil |
+| `Program.TopLevelStatements`, `BlockStatement.Statements` | `std::vector<std::unique_ptr<Statement>>` |
+| `ScriptStatement.Body`, `ConditionExpression.Body`, `IfStatement.ElseConsequence` | `std::unique_ptr<BlockStatement>` |
+| `IfStatement`/`WhileStatement`/`DoWhileStatement.Consequence` | `std::unique_ptr<ConditionExpression>` |
+| `IfStatement.ElifConsequences`, `SwitchStatement.Cases` | `std::vector<std::unique_ptr<...>>` |
+| `SwitchStatement.DefaultCase` | `std::unique_ptr<SwitchCase>` |
+| `SwitchCase.Body` | `std::shared_ptr<BlockStatement>`: the default body is stored in `Cases` and in `DefaultCase` |
+| `MapScript.Script`, `TableMapScriptEntry.Script` | `std::unique_ptr<ScriptStatement>` |
+| `BinaryExpression.Left`/`Right`, `ConditionExpression.Expression` | `std::unique_ptr<BooleanExpression>` |
+| `OperatorExpression.PreambleStatement` | `std::unique_ptr<CommandStatement>` |
+| `BreakStatement.ScopeStatment`, `ContinueStatement.LoopStatment`, `Parser.breakStack`/`continueStack` | `const Statement*` |
+| `ParseProgram()` result | `std::unique_ptr<Program>` |
+| `Parser.l` | `Lexer` by value; `main` has `Parser parser(Lexer(input), ...)` |
+| `Parser.fonts`, `AutoVarCommand.VarNameArgPosition`, `autoVarOperand` | `std::optional<T>` |
+| `Parser.inlineMovements` | `std::vector<std::unique_ptr<MovementStatement>>`, moved into the program |
+| `Parser.textStatements` | `std::vector<const TextStatement*>` |
+| `impText.command`, `impMovement.command` | `CommandStatement*`; the parser writes through them |
+| `*impData` | `impData` by value; nil and empty mean the same |
+| `Emitter.program` | `const Program*` |
+| `*chunk` (in `remainingChunks`, `finalChunks` and results), `chunk.branchBehavior`, `*jump` and other `brancher` results | `std::shared_ptr`: Go keeps using them after handing them to a container, and `unique_ptr` would force reordering |
+| `chunk.statements` | `std::vector<const Statement*>`, filled by the emitter-local `statementPointers(statements)` |
+| `conditionDestination.operatorExpression`, `leafExpressionBranch.preambleStatement` | `const T*` |
+| `leafExpressionBranch.truthyDest` | `conditionDestination` by value |
+| `switchBranch.cases`, `switchBranch.defaultCase` | `std::vector<switchCaseBranch>`, `std::optional<switchCaseBranch>` |
+| `chunkBodies map[int]*strings.Builder` | `std::map<int, std::string>`, with `std::string& sb = chunkBodies[chunkID];` |
+| `compiledTextReplacement.regex` | open (see `regexp` below) |
+
+- A parameter that doesn't take ownership is `T*` or `const T*`, even when the caller holds a smart pointer; pass `.get()`.
+- A parameter that takes ownership (`parseRightSideExpression`'s `left`) is a `std::unique_ptr<T>` by value, passed with `std::move`.
+- Compare with `nullptr` explicitly, and use `has_value()` on optionals. Never write `new` or `delete`.
+
+## AST and type switches
+
+Go interfaces become abstract structs with an `= default` virtual destructor and pure virtual methods. A Go type derives from an interface exactly when it implements it: `Node`, `Statement : Node`, `BooleanExpression`, and the emitter's `brancher`. Go's marker methods (`statementNode()`, `booleanExpressionNode()`, `expressionNode()`) are dropped. `ParseError` is the only other use of inheritance. `AllChildren()` returns `std::vector<const Statement*>`.
+
+A type assertion or type switch becomes a chain of `dynamic_cast` tests, in Go's order. I rejected the alternatives: a visitor adds two methods per node and hides the control flow, a `Kind` enum is a redesign, and `std::variant` needs templates at every call site.
+
+```go
+mapScriptsStmt, ok := stmt.(*ast.MapScriptsStatement)
+if ok {
+	output, err := e.emitMapScriptStatement(mapScriptsStmt, textLabels)
+	if err != nil {
+		return "", err
+	}
+	sb.WriteString(output)
+	i++
+	continue
+}
+```
+```cpp
+if (auto* mapScriptsStmt = dynamic_cast<const MapScriptsStatement*>(stmt.get())) {
+    std::string output = emitMapScriptStatement(mapScriptsStmt, textLabels);
+    sb += output;
+    i++;
+    continue;
+}
+```
+
+A test-only assertion, `_, ok := stmt.(*ast.TextStatement)`, becomes `dynamic_cast<const TextStatement*>(stmt.get()) != nullptr`.
+
+## Functions
+
+- Pass `std::string`, structs and containers as `const T&`. Pass `int`, `bool`, `char32_t` and enums by value. Not `std::string_view`: it dangles when the source string is a temporary, and C++17's `std::map<std::string, V>::find` doesn't accept it.
+- If the Go function reassigns a parameter (`text = strings.ReplaceAll(text, ...)`, `remainingChunks`), take that parameter by value.
+- A Go pointer parameter used to write back a scalar or a builder (`chunkCounter *int`, `sb *strings.Builder`) becomes a non-const reference.
+- Multiple results (after removing a thrown `error`) are returned as `std::tuple`, with `return {a, b};` and `std::move(x)` for move-only values.
+  - If all the left-hand names are new, unpack with a structured binding.
+  - If any already exists, declare the new ones first (initialised), then `std::tie` all of them. Go's `_` becomes `std::ignore`.
+  - Never use `std::get<N>`.
+- Go named results become locals, declared and initialised at the top and returned explicitly.
+- Go closures become lambdas capturing `[&]`; none of them outlive their scope. A `func(...)` parameter or type is a `std::function`, behind a `using` alias if Go names the type (`poryswitchListValueParser`).
+- Package-level `var` tables are `static const` in the `.cpp`. Never construct a `std::regex` at namespace scope: a throw there calls `std::terminate` before `main`.
+
+```go
+remainingChunks, _, prevElifEntryID = splitBooleanExpressionChunks(stmt.ElifConsequences[i].Expression, chunkCounter, elifChunks[i].id, elseChunk.id, remainingChunks, -1)
+```
+```cpp
+std::tie(remainingChunks, std::ignore, prevElifEntryID) = splitBooleanExpressionChunks(stmt->ElifConsequences[i]->Expression.get(), chunkCounter, elifChunks[i]->id, elseChunk->id, remainingChunks, -1);
+```
+
+## Errors
+
+The rule: an error that Go passes up to `main` is thrown; an error that its caller inspects and handles is returned.
+
+- `ParseError` derives from `std::runtime_error`, as Go's implements `error`. It is the one struct whose constructor takes its fields:
+  - The constructor fills the start fields from `tok1` and the end fields from `tok2`, matching `parse_error.go`.
+  - `NewParseError(tok, m)` returns `ParseError(tok, tok, m)`, and `NewRangeParseError(t1, t2, m)` returns `ParseError(t1, t2, m)`.
+  - The fields are never modified after construction. Never override `what()`; returning `Error().c_str()` would dangle.
+
+```cpp
+ParseError::ParseError(const Token& tok1, const Token& tok2, const std::string& message)
+    : std::runtime_error(fmtSprintf("line %d: %s", tok1.LineNumber, message.c_str())),
+      LineNumberStart(tok1.LineNumber), LineNumberEnd(tok2.EndLineNumber),
+      CharStart(tok1.StartCharIndex), Utf8CharStart(tok1.StartUtf8CharIndex),
+      CharEnd(tok2.EndCharIndex), Utf8CharEnd(tok2.EndUtf8CharIndex), Message(message)
+{
+}
+```
+
+- The parser, and the emitter's duplicate-label check in `chunk.renderStatements`, `throw NewParseError(...)` wherever Go returns one. The `error` result disappears from the signature.
+- Position-less errors that Go passes up to `main` throw a `std::runtime_error` with Go's message: the emitter's "could not emit ..." errors, and the lexer's invalid UTF-8 `panic`. The latter is a recorded change: Go panicked and exited 2; C++ prints `PORYSCRIPT ERROR: ...` and returns 1.
+- `main` catches `const std::exception& e` once, prints `PORYSCRIPT ERROR: ` + `e.what()`, and returns 1. pls catches `const ParseError&` to read the position fields.
+- A handled error is returned as `std::string err`, empty meaning nil: `std::tuple<FontConfig, std::string> LoadFontConfig(const std::string& filepath)`, and likewise `FormatText` and `ConvertString`.
+  - Where Go returns a usable value alongside the error, return the same partial value (`LoadFontConfig`).
+  - Every function on that error's path also returns it.
+  - `(value, ok)` stays `std::tuple<..., bool>` (`FindStringTokenAtPosition`).
+- Most of `expectPeek`'s callers replace its error, so it returns `std::optional<ParseError>` instead of throwing:
+
+```go
+if err := p.expectPeek(token.IDENT); err != nil {
+	return nil, nil, NewRangeParseError(p.curToken, p.peekToken, "missing name for script")
+}
+```
+```cpp
+if (std::optional<ParseError> err = expectPeek(IDENT)) {
+    throw NewRangeParseError(curToken, peekToken, "missing name for script");
+}
+```
+
+At the two call sites that return `err` itself, write `throw *err;`. Never catch an exception except in `main`, pls's handlers and tests. No other exception types.
+
+## Go standard library
+
+`src/goutil.h` holds the standard-library functions the Go code uses, named `<package><Function>` (`stringsSplit`, `utf8DecodeRuneInString`, `fmtSprintf`). Each is documented as matching its Go namesake, edge cases included, and is tested in `tests/goutil_test.cpp`. Add one only when there is no std one-liner.
+
+| Go | C++ |
+|---|---|
+| `fmt.Sprintf`, `fmt.Errorf` | `fmtSprintf(format, ...)`, a printf-style function marked `__attribute__((format(printf, 1, 2)))`. Copy Go's format string verbatim, so user-visible messages can be grepped in both codebases. Pass strings as `.c_str()`; `-Werror=format` rejects a `std::string`. Go's `%v` on an int is `%d`. For `%s` on a slice, or `%q`, build the text Go would print. |
+| `strings.Split`, `SplitN`, `Join`, `Index`, `ReplaceAll`, `HasSuffix`, `ContainsAny`, `TrimLeft`, `TrimRight`, `TrimRightFunc` | `stringsSplit` and so on. `stringsIndex` returns -1 on a miss, like Go. |
+| `strings.Repeat(" ", n)`, `sort.Ints` | `std::string(n, ' ')`, `std::sort` |
+| `utf8.DecodeRuneInString`, `RuneCountInString`, `RuneError`, `sb.WriteRune`, `string(r)` | `utf8DecodeRuneInString(s, offset)` returning `std::tuple<char32_t, int>`, `utf8RuneCountInString`, `utf8RuneError`, `utf8AppendRune(sb, r)`, `stringFromRune(r)` |
+| `unicode.IsLetter`, `IsDigit`, `IsSpace` | `unicodeIsLetter` and so on, backed by `src/unicode_tables.cpp` (not `<cctype>`; the lexer tests use `giveitém_std`). That file is generated by a small checked-in Go program run with Go 1.19, the release workflow's version, whose tables are Unicode 13.0.0. It states that version and is never hand-edited. |
+| `strconv.ParseInt(s, 0, 64)` | `strconvParseInt(s)` returning `std::tuple<int64_t, std::string>`, with Go's base prefixes and error text. Where Go discards the error, write `std::tie(num, std::ignore) = ...`. |
+| `regexp` | Our own patterns are written in ECMAScript and tested. `controlCodeRegex` is `R"(\{[^}]*\})"`, because Go's spelling throws in `std::regex`. For user-supplied patterns (font config `textReplacements`), the engine and compatibility rules are an open decision tracked in REWRITE.md: do not port `compileReplacements`/`ApplyTextReplacements*` until it is settled. |
+| `json.Unmarshal` into a tagged struct | `json11::Json::parse`, then a hand-written `std::tuple<T, std::string> <Type>FromJson(const json11::Json& json)` next to the struct. It is PascalCase and declared in the header if used outside its file (`CommandConfigFromJson`). It looks up each tag name exactly, then ASCII case-insensitively (Go's rule) through goutil's `jsonField`. It returns an error when a field has the wrong JSON type or a number isn't an integer. JSON and OS error texts differ from Go's; that is a recorded divergence. |
+| `ioutil.ReadFile`, `os.Create` | `std::ifstream`/`std::ofstream`, always opened with `std::ios::binary`. On `_WIN32`, `main` sets stdin, stdout and stderr to binary. |
+| `log.Printf` | `std::cerr << fmtSprintf(...)` |
+
+## Tests
+
+- One `tests/<name>_test.cpp` per Go test file, using doctest. Each Go `TestX` becomes `TEST_CASE("TestX")`, with the same name and order. Test bodies are inside `namespace poryscript`.
+- `tests/main.cpp` is just `#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN` followed by `#include "doctest.h"`. That is the one `#define` outside `vendor/`. The only `#ifdef` is `_WIN32` in `main.cpp`.
+- Tests run from the repo root, and fixture paths are rewritten relative to it (`"../font_config.json"` becomes `"font_config.json"`).
+- Go backtick inputs become raw string literals: `R"(...)"`, or `R"PORY(...)PORY"` if the text contains `)"`. Keep `tests/` checked out with LF line endings; unlike Go, a C++ raw string keeps any `\r`.
+- `if got != want { t.Fatalf(...) }` becomes `REQUIRE(got == want);`, and `t.Errorf` becomes `CHECK`. doctest prints both sides of strings and numbers, so drop Go's message there. For containers and structs it prints `{?}`, and we don't overload `operator<<`, so keep Go's message with `INFO(fmtSprintf(...));`.
+- Table-driven tests keep their shape: a local `struct` for the row, a `std::vector` of rows, and a range-`for`. `t.Run` inside the loop becomes `CAPTURE(tt.name);`, and a standalone `t.Run` becomes `SUBCASE("name")`.
+- Expected errors: `CHECK_THROWS_WITH_AS(p.ParseProgram(), "line 3: ...", ParseError);` checks the message. To check position fields, catch `const ParseError& e`.
+- doctest's macros are the only macros used in the codebase.
