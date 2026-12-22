@@ -1,0 +1,686 @@
+#include <cstdint>
+#include <limits>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#include "doctest.h"
+
+#include "goutil.h"
+
+namespace poryscript {
+
+// The expected values come from running the real functions with Go 1.19.13.
+
+TEST_CASE("fmtSprintf")
+{
+    CHECK(fmtSprintf("%s", "") == "");
+    CHECK(fmtSprintf("no verbs") == "no verbs");
+    CHECK(fmtSprintf("line %d: %s", 12, "missing name for script") == "line 12: missing name for script");
+    CHECK(fmtSprintf("%d %d", std::numeric_limits<int>::min(), std::numeric_limits<int>::max()) == "-2147483648 2147483647");
+    CHECK(fmtSprintf("100%%") == "100%");
+    CHECK(fmtSprintf("'%s'", "giveitém") == "'giveitém'");
+
+    std::string text(5000, 'a');
+    CHECK(fmtSprintf("<%s|%d|%s>", text.c_str(), 7, text.c_str()) == "<" + text + "|7|" + text + ">");
+}
+
+TEST_CASE("stringsSplit")
+{
+    struct test {
+        std::string s;
+        std::string sep;
+        std::vector<std::string> want;
+    };
+    std::vector<test> tests = {
+        {"a,b,c", ",", {"a", "b", "c"}},
+        {"abc", ",", {"abc"}},
+        {"", ",", {""}},
+        {"", "", {}},
+        {",a,", ",", {"", "a", ""}},
+        {",", ",", {"", ""}},
+        {"a,,b", ",", {"a", "", "b"}},
+        {"aaaaa", "aa", {"", "", "a"}},
+        {"a::b::c", "::", {"a", "b", "c"}},
+        {"a", "abc", {"a"}},
+        {"abc", "abc", {"", ""}},
+        {"aé日😀", "", {"a", "é", "日", "😀"}},
+        {"éaé", "é", {"", "a", ""}},
+        {"\xff" "a\xe6\x97", "", {"\xef\xbf\xbd", "a", "\xef\xbf\xbd", "\x97"}},
+        {"a\xff" "b", "\xff", {"a", "b"}},
+        {"line1\r\nline2\n", "\n", {"line1\r", "line2", ""}},
+        {std::string("a\x00" "b,c\x00", 6), ",", {std::string("a\x00" "b", 3), std::string("c\x00", 2)}},
+        {std::string("a\x00" "b\x00", 4), std::string("\x00", 1), {"a", "b", ""}},
+        {std::string("a\x00" "b", 3), "", {"a", std::string("\x00", 1), "b"}},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.s);
+        CAPTURE(tt.sep);
+        CHECK(stringsSplit(tt.s, tt.sep) == tt.want);
+    }
+}
+
+TEST_CASE("stringsSplitN")
+{
+    struct test {
+        std::string s;
+        std::string sep;
+        int n = 0;
+        std::vector<std::string> want;
+    };
+    std::vector<test> tests = {
+        {"a=b=c", "=", 2, {"a", "b=c"}},
+        {"a=b=c", "=", 0, {}},
+        {"a=b=c", "=", 1, {"a=b=c"}},
+        {"a=b=c", "=", 3, {"a", "b", "c"}},
+        {"a=b=c", "=", 100, {"a", "b", "c"}},
+        {"a=b=c", "=", -1, {"a", "b", "c"}},
+        {"a=b=c", "=", -5, {"a", "b", "c"}},
+        {"KEY", "=", 2, {"KEY"}},
+        {"=", "=", 2, {"", ""}},
+        {"KEY=", "=", 2, {"KEY", ""}},
+        {"", "=", 2, {""}},
+        {"", "=", 0, {}},
+        {"", "", 2, {}},
+        {"aéb", "", 0, {}},
+        {"aéb", "", 1, {"aéb"}},
+        {"aéb", "", 2, {"a", "éb"}},
+        {"aéb", "", 3, {"a", "é", "b"}},
+        {"aéb", "", 100, {"a", "é", "b"}},
+        {"aéb", "", -1, {"a", "é", "b"}},
+        {"\xff\xfe\xfd", "", 2, {"\xef\xbf\xbd", "\xfe\xfd"}},
+        {"\xff\xfe\xfd", "", -1, {"\xef\xbf\xbd", "\xef\xbf\xbd", "\xfd"}},
+        {std::string("a\x00=b\x00=c\x00", 8), "=", 2, {std::string("a\x00", 2), std::string("b\x00=c\x00", 5)}},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.s);
+        CAPTURE(tt.sep);
+        CAPTURE(tt.n);
+        CHECK(stringsSplitN(tt.s, tt.sep, tt.n) == tt.want);
+    }
+}
+
+TEST_CASE("stringsJoin")
+{
+    struct test {
+        std::vector<std::string> elems;
+        std::string sep;
+        std::string want;
+    };
+    std::vector<test> tests = {
+        {{}, ", ", ""},
+        {{"a"}, ", ", "a"},
+        {{"a", "b", "c"}, ", ", "a, b, c"},
+        {{"a", "b"}, "", "ab"},
+        {{"", "", ""}, ",", ",,"},
+        {{""}, ",", ""},
+        {{std::string("a\x00" "b", 3), "c"}, std::string("\x00,", 2), std::string("a\x00" "b\x00,c", 6)},
+    };
+    for (const test& tt : tests) {
+        CHECK(stringsJoin(tt.elems, tt.sep) == tt.want);
+    }
+}
+
+TEST_CASE("stringsIndex")
+{
+    struct test {
+        std::string s;
+        std::string substr;
+        int want = 0;
+    };
+    std::vector<test> tests = {
+        {"", "", 0},
+        {"abc", "", 0},
+        {"", "a", -1},
+        {"abc", "a", 0},
+        {"abc", "c", 2},
+        {"abc", "bc", 1},
+        {"abc", "abc", 0},
+        {"abc", "abcd", -1},
+        {"abc", "x", -1},
+        {"abcabc", "ca", 2},
+        {"aab", "ab", 1},
+        {"日本é", "é", 6},
+        {"a\xff" "b", "\xff", 1},
+        {std::string("a\x00" "b", 3), "b", 2},
+        {std::string("a\x00" "b", 3), std::string("\x00", 1), 1},
+        {"ab", std::string("\x00", 1), -1},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.s);
+        CAPTURE(tt.substr);
+        CHECK(stringsIndex(tt.s, tt.substr) == tt.want);
+    }
+}
+
+TEST_CASE("stringsReplaceAll")
+{
+    struct test {
+        std::string s;
+        std::string old;
+        std::string replacement;
+        std::string want;
+    };
+    std::vector<test> tests = {
+        {"a-b-c", "-", "+", "a+b+c"},
+        {"abc", "x", "y", "abc"},
+        {"", "x", "y", ""},
+        {"", "", "x", "x"},
+        {"", "", "", ""},
+        {"abc", "", "-", "-a-b-c-"},
+        {"abc", "", "", "abc"},
+        {"é日😀", "", "-", "-é-日-😀-"},
+        {"a\xff\xe6\x97", "", "-", "-a-\xff-\xe6-\x97-"},
+        {"aaaaa", "aa", "b", "bba"},
+        {"aaa", "a", "aa", "aaaaaa"},
+        {"abab", "ab", "", ""},
+        {"abc", "abc", "x", "x"},
+        {"abc", "b", "b", "abc"},
+        {"a\\nb", "\\n", "\n", "a\nb"},
+        {"éaé", "é", "e", "eae"},
+        {std::string("a\x00" "b-c", 5), "-", "+", std::string("a\x00" "b+c", 5)},
+        {std::string("a\x00" "b", 3), std::string("\x00", 1), "-", "a-b"},
+        {"a-b", "-", std::string("\x00", 1), std::string("a\x00" "b", 3)},
+        {std::string("a\x00" "b", 3), "", "-", std::string("-a-\x00-b-", 7)},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.s);
+        CAPTURE(tt.old);
+        CHECK(stringsReplaceAll(tt.s, tt.old, tt.replacement) == tt.want);
+    }
+}
+
+TEST_CASE("stringsHasSuffix")
+{
+    struct test {
+        std::string s;
+        std::string suffix;
+        bool want = false;
+    };
+    std::vector<test> tests = {
+        {"", "", true},
+        {"abc", "", true},
+        {"abc", "c", true},
+        {"abc", "bc", true},
+        {"abc", "abc", true},
+        {"abc", "ab", false},
+        {"abc", "xabc", false},
+        {"", "a", false},
+        {"giveitém", "ém", true},
+        {std::string("a\x00" "b", 3), std::string("\x00" "b", 2), true},
+        {std::string("a\x00" "b", 3), "a", false},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.s);
+        CAPTURE(tt.suffix);
+        CHECK(stringsHasSuffix(tt.s, tt.suffix) == tt.want);
+    }
+}
+
+TEST_CASE("stringsContainsAny")
+{
+    struct test {
+        std::string s;
+        std::string chars;
+        bool want = false;
+    };
+    std::vector<test> tests = {
+        {"", "", false},
+        {"abc", "", false},
+        {"", "abc", false},
+        {"abc", "xyz", false},
+        {"abc", "xc", true},
+        {"line\r", "\r\n", true},
+        {"a longer line", "\r\n", false},
+        {"a longer line\n", "\r\n", true},
+        {"é", "è", false},
+        {"é", "aé", true},
+        {"日本", "x本", true},
+        {"a\xff", "\xfe", true},
+        {"a\xff", "\xef\xbf\xbd", true},
+        {"a\xef\xbf\xbd", "\xff", true},
+        {"é", "\xc3", false},
+        {"é", "\xff", false},
+        {std::string("a\x00" "b", 3), "b", true},
+        {std::string("a\x00", 2), std::string("x\x00", 2), true},
+        {"a", std::string("x\x00", 2), false},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.s);
+        CAPTURE(tt.chars);
+        CHECK(stringsContainsAny(tt.s, tt.chars) == tt.want);
+    }
+}
+
+TEST_CASE("stringsTrimLeft and stringsTrimRight")
+{
+    struct test {
+        std::string s;
+        std::string cutset;
+        std::string wantLeft;
+        std::string wantRight;
+    };
+    std::vector<test> tests = {
+        {"", "", "", ""},
+        {"", "a", "", ""},
+        {"  a  ", "", "  a  ", "  a  "},
+        {"  a  ", " ", "a  ", "  a"},
+        {" \t a \t ", " \t", "a \t ", " \t a"},
+        {"aaa", "a", "", ""},
+        {"abc", "x", "abc", "abc"},
+        {"line\r\r", "\r", "line\r\r", "line"},
+        {"ééaéé", "é", "aéé", "ééa"},
+        {"éa日bé日", "日é", "a日bé日", "éa日b"},
+        {"èaè", "é", "èaè", "èaè"},
+        {"\xff" "a\xff", "\xfe", "a\xff", "\xff" "a"},
+        {"\xef\xbf\xbd" "a\xef\xbf\xbd", "\xff", "a\xef\xbf\xbd", "\xef\xbf\xbd" "a"},
+        {"\xff" "a\xff", "\xef\xbf\xbd", "a\xff", "\xff" "a"},
+        {"\xff" "a\xff", "a", "\xff" "a\xff", "\xff" "a\xff"},
+        {"\xa9" "a\xc3", "é", "\xa9" "a\xc3", "\xa9" "a\xc3"},
+        {"éa\xe6\x97", "\xef\xbf\xbd", "éa\xe6\x97", "éa"},
+        {"éaé\xa9", "\xef\xbf\xbd", "éaé\xa9", "éaé"},
+        {"\x80\x80\x80\x80\x80" "a\x80\x80\x80\x80\x80", "\xef\xbf\xbd", "a\x80\x80\x80\x80\x80", "\x80\x80\x80\x80\x80" "a"},
+        {"😀a😀", "😀", "a😀", "😀a"},
+        {std::string(" a\x00" "b ", 5), " ", std::string("a\x00" "b ", 4), std::string(" a\x00" "b", 4)},
+        {std::string("\x00" "a\x00", 3), std::string("\x00", 1), std::string("a\x00", 2), std::string("\x00" "a", 2)},
+        {std::string("\x00" "a\x00", 3), std::string(" \x00", 2), std::string("a\x00", 2), std::string("\x00" "a", 2)},
+        {std::string("\x00" "a\x00", 3), " ", std::string("\x00" "a\x00", 3), std::string("\x00" "a\x00", 3)},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.s);
+        CAPTURE(tt.cutset);
+        CHECK(stringsTrimLeft(tt.s, tt.cutset) == tt.wantLeft);
+        CHECK(stringsTrimRight(tt.s, tt.cutset) == tt.wantRight);
+    }
+}
+
+TEST_CASE("stringsTrimRightFunc")
+{
+    struct test {
+        std::string s;
+        std::string want;
+    };
+    std::vector<test> tests = {
+        {"", ""},
+        {"abc", "abc"},
+        {"abc \t\r\n", "abc"},
+        {" abc", " abc"},
+        {" \n ", ""},
+        {"a b ", "a b"},
+        {"é ", "é"},
+        {"a\xc2\xa0\xc2\x85", "a"},
+        {"a\xe3\x80\x80\xe2\x80\x83", "a"},
+        {"a\xff ", "a\xff"},
+        {"a \xff", "a \xff"},
+        {"a\xa0", "a\xa0"},
+        {"a\x85", "a\x85"},
+        {"日", "日"},
+        {"a\xe2\x80\x8b", "a\xe2\x80\x8b"},
+        {std::string("a\x00" "b ", 4), std::string("a\x00" "b", 3)},
+        {std::string("a\x00 ", 3), std::string("a\x00", 2)},
+        {std::string("a \x00", 3), std::string("a \x00", 3)},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.s);
+        CHECK(stringsTrimRightFunc(tt.s, unicodeIsSpace) == tt.want);
+    }
+}
+
+TEST_CASE("utf8DecodeRuneInString")
+{
+    struct test {
+        std::string s;
+        char32_t wantRune = 0;
+        int wantSize = 0;
+    };
+    std::vector<test> tests = {
+        {"", 0xFFFD, 0},
+        {"a", 0x0061, 1},
+        {"ab", 0x0061, 1},
+        {"\x7f", 0x007F, 1},
+        {"\xc2\x80", 0x0080, 2},
+        {"é", 0x00E9, 2},
+        {"\xdf\xbf", 0x07FF, 2},
+        {"\xe0\xa0\x80", 0x0800, 3},
+        {"日", 0x65E5, 3},
+        {"\xed\x9f\xbf", 0xD7FF, 3},
+        {"\xee\x80\x80", 0xE000, 3},
+        {"\xef\xbf\xbf", 0xFFFF, 3},
+        {"\xf0\x90\x80\x80", 0x10000, 4},
+        {"😀", 0x1F600, 4},
+        {"\xf4\x8f\xbf\xbf", 0x10FFFF, 4},
+        {"\xef\xbf\xbd", 0xFFFD, 3},
+        {"\x80", 0xFFFD, 1},
+        {"\xbf", 0xFFFD, 1},
+        {"\x80\x80", 0xFFFD, 1},
+        {"\xc3", 0xFFFD, 1},
+        {"\xc3" "a", 0xFFFD, 1},
+        {"\xc3\xc3", 0xFFFD, 1},
+        {"\xe6\x97", 0xFFFD, 1},
+        {"\xe6\x97" "a", 0xFFFD, 1},
+        {"\xe6" "a\xa5", 0xFFFD, 1},
+        {"\xf0\x9f\x98", 0xFFFD, 1},
+        {"\xf0\x9f\x98" "a", 0xFFFD, 1},
+        {"\xf0\x9f" "a\x80", 0xFFFD, 1},
+        {"\xf0" "a\x98\x80", 0xFFFD, 1},
+        {"\xc0\x80", 0xFFFD, 1},
+        {"\xc1\xbf", 0xFFFD, 1},
+        {"\xe0\x80\x80", 0xFFFD, 1},
+        {"\xe0\x9f\xbf", 0xFFFD, 1},
+        {"\xf0\x80\x80\x80", 0xFFFD, 1},
+        {"\xf0\x8f\xbf\xbf", 0xFFFD, 1},
+        {"\xed\xa0\x80", 0xFFFD, 1},
+        {"\xed\xbf\xbf", 0xFFFD, 1},
+        {"\xf4\x90\x80\x80", 0xFFFD, 1},
+        {"\xf5\x80\x80\x80", 0xFFFD, 1},
+        {"\xf8\x88\x80\x80\x80", 0xFFFD, 1},
+        {"\xfe", 0xFFFD, 1},
+        {"\xff", 0xFFFD, 1},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.s);
+        auto [ch, size] = utf8DecodeRuneInString(tt.s, 0);
+        CHECK(uint32_t(ch) == uint32_t(tt.wantRune));
+        CHECK(size == tt.wantSize);
+    }
+}
+
+TEST_CASE("utf8DecodeRuneInString offset")
+{
+    struct test {
+        int offset = 0;
+        char32_t wantRune = 0;
+        int wantSize = 0;
+    };
+    std::string s = "é日a";
+    std::vector<test> tests = {
+        {0, 0x00E9, 2},
+        {1, 0xFFFD, 1},
+        {2, 0x65E5, 3},
+        {3, 0xFFFD, 1},
+        {5, 0x0061, 1},
+        {6, 0xFFFD, 0},
+        {7, 0xFFFD, 0},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.offset);
+        auto [ch, size] = utf8DecodeRuneInString(s, tt.offset);
+        CHECK(uint32_t(ch) == uint32_t(tt.wantRune));
+        CHECK(size == tt.wantSize);
+    }
+}
+
+TEST_CASE("utf8RuneCountInString")
+{
+    struct test {
+        std::string s;
+        int want = 0;
+    };
+    std::vector<test> tests = {
+        {"", 0},
+        {"abc", 3},
+        {"giveitém_std", 12},
+        {"日本語", 3},
+        {"😀", 1},
+        {"\xef\xbf\xbd", 1},
+        {"\xff\xfe", 2},
+        {"\xe6\x97", 2},
+        {"\xe6\x97" "a", 3},
+        {"\xed\xa0\x80", 3},
+        {"a\xc3", 2},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.s);
+        CHECK(utf8RuneCountInString(tt.s) == tt.want);
+    }
+}
+
+TEST_CASE("utf8AppendRune and stringFromRune")
+{
+    struct test {
+        char32_t r = 0;
+        std::string want;
+    };
+    std::vector<test> tests = {
+        {0x0041, "\x41"},
+        {0x007F, "\x7f"},
+        {0x0080, "\xc2\x80"},
+        {0x00E9, "\xc3\xa9"},
+        {0x07FF, "\xdf\xbf"},
+        {0x0800, "\xe0\xa0\x80"},
+        {0xD7FF, "\xed\x9f\xbf"},
+        {0xD800, "\xef\xbf\xbd"},
+        {0xDFFF, "\xef\xbf\xbd"},
+        {0xE000, "\xee\x80\x80"},
+        {0xFFFD, "\xef\xbf\xbd"},
+        {0xFFFF, "\xef\xbf\xbf"},
+        {0x10000, "\xf0\x90\x80\x80"},
+        {0x1F600, "\xf0\x9f\x98\x80"},
+        {0x10FFFF, "\xf4\x8f\xbf\xbf"},
+        {0x110000, "\xef\xbf\xbd"},
+        {0x7FFFFFFF, "\xef\xbf\xbd"},
+        {0xFFFFFFFF, "\xef\xbf\xbd"},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(uint32_t(tt.r));
+        CHECK(stringFromRune(tt.r) == tt.want);
+        std::string sb = "abc";
+        utf8AppendRune(sb, tt.r);
+        CHECK(sb == "abc" + tt.want);
+    }
+}
+
+TEST_CASE("unicodeIsLetter, unicodeIsDigit and unicodeIsSpace")
+{
+    struct test {
+        char32_t r = 0;
+        bool wantLetter = false;
+        bool wantDigit = false;
+        bool wantSpace = false;
+    };
+    std::vector<test> tests = {
+        {0x0000, false, false, false},
+        {0x0009, false, false, true},
+        {0x000A, false, false, true},
+        {0x000B, false, false, true},
+        {0x000C, false, false, true},
+        {0x000D, false, false, true},
+        {0x000E, false, false, false},
+        {0x001F, false, false, false},
+        {0x0020, false, false, true},
+        {0x0030, false, true, false},
+        {0x0039, false, true, false},
+        {0x002F, false, false, false},
+        {0x003A, false, false, false},
+        {0x0040, false, false, false},
+        {0x0041, true, false, false},
+        {0x005A, true, false, false},
+        {0x005B, false, false, false},
+        {0x005F, false, false, false},
+        {0x0060, false, false, false},
+        {0x0061, true, false, false},
+        {0x007A, true, false, false},
+        {0x007B, false, false, false},
+        {0x007F, false, false, false},
+        {0x0085, false, false, true},
+        {0x00A0, false, false, true},
+        {0x00AA, true, false, false},
+        {0x00B2, false, false, false},
+        {0x00B5, true, false, false},
+        {0x00BA, true, false, false},
+        {0x00D7, false, false, false},
+        {0x00E9, true, false, false},
+        {0x00F7, false, false, false},
+        {0x00FF, true, false, false},
+        {0x0100, true, false, false},
+        {0x02C5, false, false, false},
+        {0x02C6, true, false, false},
+        {0x02BC, true, false, false},
+        {0x0300, false, false, false},
+        {0x0660, false, true, false},
+        {0x0669, false, true, false},
+        {0x066A, false, false, false},
+        {0x0967, false, true, false},
+        {0x1680, false, false, true},
+        {0x180E, false, false, false},
+        {0x2000, false, false, true},
+        {0x200A, false, false, true},
+        {0x200B, false, false, false},
+        {0x2028, false, false, true},
+        {0x2029, false, false, true},
+        {0x202F, false, false, true},
+        {0x205F, false, false, true},
+        {0x2060, false, false, false},
+        {0x2160, false, false, false},
+        {0x3000, false, false, true},
+        {0x3042, true, false, false},
+        {0x4E00, true, false, false},
+        {0x9FFC, true, false, false},
+        {0x9FFD, false, false, false},
+        {0xD7A3, true, false, false},
+        {0xD800, false, false, false},
+        {0xDFFF, false, false, false},
+        {0xFEFF, false, false, false},
+        {0xFF10, false, true, false},
+        {0xFF21, true, false, false},
+        {0xFFFD, false, false, false},
+        {0xFFFF, false, false, false},
+        {0x10000, true, false, false},
+        {0x104A0, false, true, false},
+        {0x1D7FF, false, true, false},
+        {0x1F600, false, false, false},
+        {0x1FBF9, false, true, false},
+        {0x2A6DD, true, false, false},
+        {0x3134A, true, false, false},
+        {0x10FFFF, false, false, false},
+        {0x110000, false, false, false},
+        {0x7FFFFFFF, false, false, false},
+        {0xFFFFFFFF, false, false, false},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(uint32_t(tt.r));
+        CHECK(unicodeIsLetter(tt.r) == tt.wantLetter);
+        CHECK(unicodeIsDigit(tt.r) == tt.wantDigit);
+        CHECK(unicodeIsSpace(tt.r) == tt.wantSpace);
+    }
+}
+
+// These fail if unicode_tables.cpp is generated from a newer Unicode version.
+TEST_CASE("unicode tables are Unicode 13")
+{
+    CHECK(!unicodeIsLetter(0x0870));   // A letter since Unicode 14
+    CHECK(!unicodeIsLetter(0x31350));  // A letter since Unicode 15
+    CHECK(!unicodeIsDigit(0x16AC0));   // A digit since Unicode 14
+    CHECK(!unicodeIsDigit(0x11F50));   // A digit since Unicode 15
+}
+
+TEST_CASE("strconvParseInt")
+{
+    constexpr int64_t minInt64 = std::numeric_limits<int64_t>::min();
+    constexpr int64_t maxInt64 = std::numeric_limits<int64_t>::max();
+    struct test {
+        std::string s;
+        int64_t want = 0;
+        std::string wantErr;
+    };
+    std::vector<test> tests = {
+        {"0", 0, ""},
+        {"00", 0, ""},
+        {"5", 5, ""},
+        {"-5", -5, ""},
+        {"+5", 5, ""},
+        {"-0", 0, ""},
+        {"123", 123, ""},
+        {"0435", 285, ""},
+        {"-0435", -285, ""},
+        {"09", 0, "strconv.ParseInt: parsing \"09\": invalid syntax"},
+        {"08", 0, "strconv.ParseInt: parsing \"08\": invalid syntax"},
+        {"0x1F", 31, ""},
+        {"0X1f", 31, ""},
+        {"-0xff", -255, ""},
+        {"0b101", 5, ""},
+        {"0B11", 3, ""},
+        {"0b2", 0, "strconv.ParseInt: parsing \"0b2\": invalid syntax"},
+        {"0o17", 15, ""},
+        {"0O17", 15, ""},
+        {"0o8", 0, "strconv.ParseInt: parsing \"0o8\": invalid syntax"},
+        {"", 0, "strconv.ParseInt: parsing \"\": invalid syntax"},
+        {"+", 0, "strconv.ParseInt: parsing \"+\": invalid syntax"},
+        {"-", 0, "strconv.ParseInt: parsing \"-\": invalid syntax"},
+        {"--1", 0, "strconv.ParseInt: parsing \"--1\": invalid syntax"},
+        {"+-1", 0, "strconv.ParseInt: parsing \"+-1\": invalid syntax"},
+        {"0x", 0, "strconv.ParseInt: parsing \"0x\": invalid syntax"},
+        {"0X", 0, "strconv.ParseInt: parsing \"0X\": invalid syntax"},
+        {"0b", 0, "strconv.ParseInt: parsing \"0b\": invalid syntax"},
+        {"0o", 0, "strconv.ParseInt: parsing \"0o\": invalid syntax"},
+        {"-0x", 0, "strconv.ParseInt: parsing \"-0x\": invalid syntax"},
+        {"0xg", 0, "strconv.ParseInt: parsing \"0xg\": invalid syntax"},
+        {"1a", 0, "strconv.ParseInt: parsing \"1a\": invalid syntax"},
+        {"a", 0, "strconv.ParseInt: parsing \"a\": invalid syntax"},
+        {" 1", 0, "strconv.ParseInt: parsing \" 1\": invalid syntax"},
+        {"1 ", 0, "strconv.ParseInt: parsing \"1 \": invalid syntax"},
+        {"1.5", 0, "strconv.ParseInt: parsing \"1.5\": invalid syntax"},
+        {"1e3", 0, "strconv.ParseInt: parsing \"1e3\": invalid syntax"},
+        {"1_000", 1000, ""},
+        {"0x_1F", 31, ""},
+        {"0_7", 7, ""},
+        {"0b_1", 1, ""},
+        {"0o_7", 7, ""},
+        {"-1_0", -10, ""},
+        {"_1", 0, "strconv.ParseInt: parsing \"_1\": invalid syntax"},
+        {"1_", 0, "strconv.ParseInt: parsing \"1_\": invalid syntax"},
+        {"1__0", 0, "strconv.ParseInt: parsing \"1__0\": invalid syntax"},
+        {"0_x1", 0, "strconv.ParseInt: parsing \"0_x1\": invalid syntax"},
+        {"0x1_", 0, "strconv.ParseInt: parsing \"0x1_\": invalid syntax"},
+        {"0x__1", 0, "strconv.ParseInt: parsing \"0x__1\": invalid syntax"},
+        {"0x_", 0, "strconv.ParseInt: parsing \"0x_\": invalid syntax"},
+        {"_", 0, "strconv.ParseInt: parsing \"_\": invalid syntax"},
+        {"0_", 0, "strconv.ParseInt: parsing \"0_\": invalid syntax"},
+        {"-_1", 0, "strconv.ParseInt: parsing \"-_1\": invalid syntax"},
+        {"0_9", 0, "strconv.ParseInt: parsing \"0_9\": invalid syntax"},
+        {"0x1_G", 0, "strconv.ParseInt: parsing \"0x1_G\": invalid syntax"},
+        {"9223372036854775807", maxInt64, ""},
+        {"9223372036854775808", maxInt64, "strconv.ParseInt: parsing \"9223372036854775808\": value out of range"},
+        {"-9223372036854775807", -9223372036854775807, ""},
+        {"-9223372036854775808", minInt64, ""},
+        {"-9223372036854775809", minInt64, "strconv.ParseInt: parsing \"-9223372036854775809\": value out of range"},
+        {"18446744073709551615", maxInt64, "strconv.ParseInt: parsing \"18446744073709551615\": value out of range"},
+        {"18446744073709551616", maxInt64, "strconv.ParseInt: parsing \"18446744073709551616\": value out of range"},
+        {"-18446744073709551616", minInt64, "strconv.ParseInt: parsing \"-18446744073709551616\": value out of range"},
+        {"99999999999999999999999999", maxInt64, "strconv.ParseInt: parsing \"99999999999999999999999999\": value out of range"},
+        {"-99999999999999999999999999", minInt64, "strconv.ParseInt: parsing \"-99999999999999999999999999\": value out of range"},
+        {"0x7fffffffffffffff", maxInt64, ""},
+        {"0x8000000000000000", maxInt64, "strconv.ParseInt: parsing \"0x8000000000000000\": value out of range"},
+        {"-0x8000000000000000", minInt64, ""},
+        {"0xffffffffffffffff", maxInt64, "strconv.ParseInt: parsing \"0xffffffffffffffff\": value out of range"},
+        {"0x10000000000000000", maxInt64, "strconv.ParseInt: parsing \"0x10000000000000000\": value out of range"},
+        {"0777777777777777777777", maxInt64, ""},
+        {"01000000000000000000000", maxInt64, "strconv.ParseInt: parsing \"01000000000000000000000\": value out of range"},
+        {"99999999999999999999x", maxInt64, "strconv.ParseInt: parsing \"99999999999999999999x\": value out of range"},
+        {"9223372036854775808x", 0, "strconv.ParseInt: parsing \"9223372036854775808x\": invalid syntax"},
+        {"99999999999999999999_", maxInt64, "strconv.ParseInt: parsing \"99999999999999999999_\": value out of range"},
+        {"1_8446744073709551615_", 0, "strconv.ParseInt: parsing \"1_8446744073709551615_\": invalid syntax"},
+        {"٣", 0, "strconv.ParseInt: parsing \"٣\": invalid syntax"},
+        {"1٣", 0, "strconv.ParseInt: parsing \"1٣\": invalid syntax"},
+        {"é", 0, "strconv.ParseInt: parsing \"é\": invalid syntax"},
+        {"\xef\xbf\xbd", 0, "strconv.ParseInt: parsing \"\xef\xbf\xbd\": invalid syntax"},
+        {"1\xff", 0, "strconv.ParseInt: parsing \"1\\xff\": invalid syntax"},
+        {"\xe6\x97", 0, "strconv.ParseInt: parsing \"\\xe6\\x97\": invalid syntax"},
+        {"\"", 0, "strconv.ParseInt: parsing \"\\\"\": invalid syntax"},
+        {"\\", 0, "strconv.ParseInt: parsing \"\\\\\": invalid syntax"},
+        {"\x07\x08\x0c\n\r\t\x0b", 0, "strconv.ParseInt: parsing \"\\a\\b\\f\\n\\r\\t\\v\": invalid syntax"},
+        {"\x01\x1f\x7f", 0, "strconv.ParseInt: parsing \"\\x01\\x1f\\x7f\": invalid syntax"},
+        {"a'b~", 0, "strconv.ParseInt: parsing \"a'b~\": invalid syntax"},
+        {std::string("\x00", 1), 0, "strconv.ParseInt: parsing \"\\x00\": invalid syntax"},
+        {std::string("1\x00", 2), 0, "strconv.ParseInt: parsing \"1\\x00\": invalid syntax"},
+        {std::string("\x00" "1", 2), 0, "strconv.ParseInt: parsing \"\\x001\": invalid syntax"},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.s);
+        auto [num, err] = strconvParseInt(tt.s);
+        CHECK(num == tt.want);
+        CHECK(err == tt.wantErr);
+    }
+}
+
+}  // namespace poryscript

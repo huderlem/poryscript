@@ -19,7 +19,7 @@ This is how the C++ port of Poryscript is written. The port should read like the
 
 ## Files
 
-- Each Go file becomes one header and one source in `src/`, with the same base name: `token`, `lexer`, `ast`, `parse_error`, `parser`, `formattext`, `emitter`, `chunk`, `branch`, `refactor`, `main` (no header). Go standard-library helpers live in `src/goutil.h`/`.cpp`.
+- Each Go file becomes one header and one source in `src/`, with the same base name: `token`, `lexer`, `ast`, `parse_error`, `parser`, `formattext`, `emitter`, `chunk`, `branch`, `refactor`, `main` (no header). Go standard-library helpers live in `src/goutil.h`/`.cpp`, and the Unicode tables they use in `src/unicode_tables.h`/`.cpp`.
 - A header holds struct definitions, function declarations and constants. Every function body goes in the `.cpp`, even one-liners like `TokenLiteral()`. The only exception is `virtual ~Statement() = default;` and the other `= default` virtual destructors.
 - Header structs follow Go's order, except that a type used by value moves up above its first user (`Identifier` above `ScriptStatement`).
 - Definitions in a `.cpp` follow the Go file's order, so diffs line up. After the includes, each `.cpp` declares all of its `static` functions, in definition order.
@@ -33,7 +33,7 @@ This is how the C++ port of Poryscript is written. The port should read like the
 - Keep every Go type, function, method, field, parameter and local name verbatim, including capitalisation and misspellings (`ScopeStatment`). Go's `New` functions become constructors. Other constructor-like functions (`NewLintParser`, `NewParseError`) keep their names and return by value.
 - Rename only when C++ forces it, and use exactly these renames:
   - `token.EOF` becomes `EOF_TOKEN`, because `<cstdio>` defines an `EOF` macro. Its value stays `"EOF"`.
-  - `char` becomes `ch` and `operator` becomes `op`, because they are C++ keywords.
+  - `char` becomes `ch` and `operator` becomes `op`, because they are C++ keywords. In goutil, the `new` parameter of `strings.ReplaceAll` becomes `replacement` for the same reason.
   - Locals named after a type would hide it: `impData` becomes `resultImpData` (Go already uses that name in `parseSwitchStatement`), `chunk` becomes `curChunk`, `jump` becomes `branchJump`, and `options` becomes `opts`.
 - When a field has the same name as its type (`Token Token`, `Type Type`, `Fonts Fonts`), spell the type `poryscript::Token`, inside that struct too. Unqualified, g++ rejects it: "changes meaning of 'Token'".
 - Go's receiver (`p.`, `c.`) is dropped; fields are accessed without `this->`. The exception is a function that also has a local or parameter with the same name as a field. There, write `this->field` for every Go `recv.field` in that function. Known cases: `chunk::splitChunkForBranch` (`returnID`), `Lexer::NextToken` (`ch`) and `Parser::parseFormatStringOperator` (`maxLineLength`). Neither the compiler nor `-Wall` catches the mistake; `returnID = returnID;` compiles cleanly.
@@ -51,7 +51,7 @@ this->returnID = newChunk->id;
 
 - Carry over every Go comment verbatim, and add none. Most Go functions have no doc comment, and inventing them is how a port turns into slop.
 - A Go doc comment goes on the header declaration. For a `static` function, it goes on the definition in the `.cpp`. An override carries the comment Go has on that method, or none.
-- The only added comments are the ones this guide prescribes: the internal-section marker, `FromJson` doc lines, and notes about recorded divergences.
+- The only added comments are the ones this guide prescribes: the internal-section marker, `FromJson` doc lines, notes about recorded divergences, the doc comments in `goutil.h`/`.cpp` and `unicode_tables.h`, which name the Go function or table matched and any limit, and test comments that record where expected values came from (such as the Go version) or why a case exists.
 
 ## Formatting
 
@@ -249,12 +249,12 @@ At the two call sites that return `err` itself, write `throw *err;`. Never catch
 
 | Go | C++ |
 |---|---|
-| `fmt.Sprintf`, `fmt.Errorf` | `fmtSprintf(format, ...)`, a printf-style function marked `__attribute__((format(printf, 1, 2)))`. Copy Go's format string verbatim, so user-visible messages can be grepped in both codebases. Pass strings as `.c_str()`; `-Werror=format` rejects a `std::string`. Go's `%v` on an int is `%d`. For `%s` on a slice, or `%q`, build the text Go would print. |
+| `fmt.Sprintf`, `fmt.Errorf` | `fmtSprintf(format, ...)`, a printf-style function marked `__attribute__((format(printf, 1, 2)))`. Copy Go's format string verbatim, so user-visible messages can be grepped in both codebases. Pass strings as `.c_str()`; `-Werror=format` rejects a `std::string`. Go's `%v` on an int is `%d`. For `%s` on a slice, or `%q`, build the text Go would print. A `.c_str()` argument is cut off at its first NUL byte, which Go would print. |
 | `strings.Split`, `SplitN`, `Join`, `Index`, `ReplaceAll`, `HasSuffix`, `ContainsAny`, `TrimLeft`, `TrimRight`, `TrimRightFunc` | `stringsSplit` and so on. `stringsIndex` returns -1 on a miss, like Go. |
 | `strings.Repeat(" ", n)`, `sort.Ints` | `std::string(n, ' ')`, `std::sort` |
 | `utf8.DecodeRuneInString`, `RuneCountInString`, `RuneError`, `sb.WriteRune`, `string(r)` | `utf8DecodeRuneInString(s, offset)` returning `std::tuple<char32_t, int>`, `utf8RuneCountInString`, `utf8RuneError`, `utf8AppendRune(sb, r)`, `stringFromRune(r)` |
-| `unicode.IsLetter`, `IsDigit`, `IsSpace` | `unicodeIsLetter` and so on, backed by `src/unicode_tables.cpp` (not `<cctype>`; the lexer tests use `giveitém_std`). That file is generated by a small checked-in Go program run with Go 1.19, the release workflow's version, whose tables are Unicode 13.0.0. It states that version and is never hand-edited. |
-| `strconv.ParseInt(s, 0, 64)` | `strconvParseInt(s)` returning `std::tuple<int64_t, std::string>`, with Go's base prefixes and error text. Where Go discards the error, write `std::tie(num, std::ignore) = ...`. |
+| `unicode.IsLetter`, `IsDigit`, `IsSpace` | `unicodeIsLetter` and so on, backed by `src/unicode_tables.cpp` (not `<cctype>`; the lexer tests use `giveitém_std`). That file is generated by `go run tools/gen_unicode_tables.go`, run from the repo root with Go 1.19, the release workflow's version, whose tables are Unicode 13.0.0. The generator refuses any other Unicode version and leaves the file as it was. The file states the version and is never hand-edited. |
+| `strconv.ParseInt(s, 0, 64)` | `strconvParseInt(s)` returning `std::tuple<int64_t, std::string>`, with Go's base prefixes and error text. The one difference is an unprintable non-ASCII character in `s`, which Go escapes in the error; an INT token can't contain one. Where Go discards the error, write `std::tie(num, std::ignore) = ...`. |
 | `regexp` | Our own patterns are written in ECMAScript and tested. `controlCodeRegex` is `R"(\{[^}]*\})"`, because Go's spelling throws in `std::regex`. For user-supplied patterns (font config `textReplacements`), the engine and compatibility rules are an open decision tracked in REWRITE.md: do not port `compileReplacements`/`ApplyTextReplacements*` until it is settled. |
 | `json.Unmarshal` into a tagged struct | `json11::Json::parse`, then a hand-written `std::tuple<T, std::string> <Type>FromJson(const json11::Json& json)` next to the struct. It is PascalCase and declared in the header if used outside its file (`CommandConfigFromJson`). It looks up each tag name exactly, then ASCII case-insensitively (Go's rule) through goutil's `jsonField`. It returns an error when a field has the wrong JSON type, or a number isn't an integer or doesn't fit in an `int`; check `number_value()` before calling `int_value()`, which silently truncates and is undefined for a value out of range. A `null` field is left at its zero value, as in Go. Recorded divergences: json11 can't tell `1.0` or `1e2` from an integer (Go rejects them), and JSON and OS error texts differ from Go's. `tests/json11_test.cpp` records the json11 behaviour this relies on. |
 | `ioutil.ReadFile`, `os.Create` | `std::ifstream`/`std::ofstream`, always opened with `std::ios::binary`. On `_WIN32`, `main` sets stdin, stdout and stderr to binary. |
@@ -262,7 +262,7 @@ At the two call sites that return `err` itself, write `throw *err;`. Never catch
 
 ## Tests
 
-- One `tests/<name>_test.cpp` per Go test file, using doctest, plus tests for code with no Go counterpart (`json11_test.cpp`, `goutil_test.cpp`). `make check` builds and runs them all. Each Go `TestX` becomes `TEST_CASE("TestX")`, with the same name and order. Test bodies are inside `namespace poryscript`.
+- One `tests/<name>_test.cpp` per Go test file, using doctest, plus tests for code with no Go counterpart (`json11_test.cpp`, `goutil_test.cpp`). `make check` builds and runs them all. Each Go `TestX` becomes `TEST_CASE("TestX")`, with the same name and order. In `goutil_test.cpp`, cases are named after the function they test. Test bodies are inside `namespace poryscript`.
 - `tests/main.cpp` is just `#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN` followed by `#include "doctest.h"`. That is the one `#define` outside `vendor/`. The only `#ifdef` is `_WIN32` in `main.cpp`.
 - Tests run from the repo root, and fixture paths are rewritten relative to it (`"../font_config.json"` becomes `"font_config.json"`).
 - Go backtick inputs become raw string literals: `R"(...)"`, or `R"PORY(...)PORY"` if the text contains `)"`. Keep `tests/` checked out with LF line endings; unlike Go, a C++ raw string keeps any `\r`.

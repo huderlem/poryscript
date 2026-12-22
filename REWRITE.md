@@ -62,6 +62,7 @@ src/        C++ sources (token.h/.cpp, lexer.h/.cpp, ...)
 tests/      C++ unit tests, one file per source file
 tests/fixtures/   language-neutral golden files shared by Go and C++
 vendor/     vendored single-header dependencies
+tools/      gen_unicode_tables.go, which generates src/unicode_tables.cpp
 ```
 
 The Go packages stay where they are until unit 7.1.
@@ -84,7 +85,7 @@ The Go packages stay where they are until unit 7.1.
 | Unit | Scope | Status |
 |---|---|---|
 | 1.1 | Build skeleton: `Makefile` targets, vendored json11 and doctest, `.gitattributes` keeping C++ sources LF, CI workflow | done |
-| 1.2 | `goutil`: ported Go standard-library helpers (strings, UTF-8, generated Unicode tables, `strconv.ParseInt`, `fmtSprintf`) + tests | todo |
+| 1.2 | `goutil`: ported Go standard-library helpers (strings, UTF-8, generated Unicode tables, `strconv.ParseInt`, `fmtSprintf`) + tests | done |
 | 1.3 | `token` | todo |
 | 1.4 | `lexer` + tests | todo |
 | 1.5 | `ast` | todo |
@@ -173,9 +174,10 @@ The Go packages stay where they are until unit 7.1.
 
 ## Not yet verified
 
-- **clang and macOS**: nothing has been compiled with clang++ or run on
-  macOS. Unit 1.1 was built with g++ 11 (WSL) and g++ 14 (MSYS2 UCRT64), and
-  the Makefile was run under GNU make 3.81 built from source.
+- **macOS**: nothing has been run on macOS or built with Apple's clang++.
+  Unit 1.1 was built with g++ 11 (WSL) and g++ 14 (MSYS2 UCRT64), and the
+  Makefile was run under GNU make 3.81 built from source. Unit 1.2 was built
+  with g++ 11 and clang++ 14 (both WSL) and g++ 14 (MSYS2 UCRT64).
 - **CI**: `.github/workflows/cpp-dev.yml` has never run; the branch is local.
 - **`tests/difftest.sh`**: not run on macOS or through `shellcheck`.
 - **Go's `vendor/` handling**: `go.mod` says `go 1.13`, so Go ignores the
