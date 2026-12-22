@@ -1,3 +1,7 @@
 # Test fixtures are compared byte for byte, so git must never convert their
 # line endings, in either direction.
 tests/fixtures/** -text
+
+# Shell scripts must keep LF line endings, even in a Windows checkout, or bash
+# fails on the \r at the end of each line.
+*.sh text eol=lf

@@ -56,7 +56,7 @@ The Go packages stay where they are until unit 7.1.
 | 0.3 | Extract the parser's `TestErrors` cases (input, expected message, line and column positions) into `tests/fixtures/parse_errors/` | done |
 | 0.4 | Two Go fixes so the port does not copy quirks: the end-of-input UTF-8 column, and sorting the font ID list in the "unknown fontID" message (that case then becomes a fixture) | done |
 | 0.5 | Two more Go lexer fixes: the end column of raw strings, and of numbers starting with `0` | done |
-| 0.6 | Differential-test script: run two poryscript binaries over a directory of `.pory` files and diff outputs. The reference is the released 3.6.1 binary, not a local Go build. It only compares output for valid programs, so the unit 0.4 and 0.5 fixes (error text and columns) do not show up | todo |
+| 0.6 | Differential-test script: run two poryscript binaries over a directory of `.pory` files and diff outputs. The reference is the released 3.6.1 binary, not a local Go build. It only compares output for valid programs, so the unit 0.4 and 0.5 fixes (error text and columns) do not show up | done |
 
 ### Phase 1 — Core port (poryscript)
 
