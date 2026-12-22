@@ -1,0 +1,58 @@
+name: C++
+on:
+  push:
+    branches:
+    - master
+    - cpp-rewrite # Remove once the branch is merged
+  pull_request:
+    branches:
+    - master
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - name: Default flags
+          os: ubuntu-latest
+          args: CXX=g++
+        - name: Linux g++
+          os: ubuntu-latest
+          args: CXX=g++ STRICT=1 SANITIZE=1
+        - name: Linux clang++
+          os: ubuntu-latest
+          args: CXX=clang++ STRICT=1 SANITIZE=1
+        - name: macOS clang++
+          os: macos-latest
+          args: CXX=clang++ STRICT=1 SANITIZE=1
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v7
+
+    - name: Test
+      run: make check ${{ matrix.args }}
+
+  test-windows:
+    name: Windows MinGW g++
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+    - name: Check out code
+      uses: actions/checkout@v7
+
+    - name: Set up MSYS2
+      uses: msys2/setup-msys2@v2
+      with:
+        msystem: UCRT64
+        install: make mingw-w64-ucrt-x86_64-gcc
+
+    - name: Test
+      run: make check CXX=g++ STRICT=1

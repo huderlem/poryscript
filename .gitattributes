@@ -5,3 +5,13 @@ tests/fixtures/** -text
 # Shell scripts must keep LF line endings, even in a Windows checkout, or bash
 # fails on the \r at the end of each line.
 *.sh text eol=lf
+
+# The Makefile breaks under WSL with CRLF line endings, and a raw string literal
+# in a C++ test keeps any \r that the checkout adds.
+Makefile text eol=lf
+*.cpp text eol=lf
+*.h text eol=lf
+
+# Vendored files must stay byte-identical to upstream; vendor/README.md records
+# their checksums.
+vendor/** -text

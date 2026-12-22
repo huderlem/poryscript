@@ -34,6 +34,27 @@ version.
 
 Status values: `todo`, `in review` (uncommitted, awaiting Marcus), `done`.
 
+## Resuming in a new session
+
+Read this file and `STYLE.md` first; together they hold everything a new
+session needs. Then:
+
+- The orchestrator never writes the port itself. Implementation and
+  adversarial review each go to a separate Opus subagent, and the reviewer
+  gets the diff, not the implementer's conclusions.
+- Development moved to a WSL clone after unit 1.1. Clone with
+  `core.autocrlf=false`. Build and test with `make check STRICT=1 SANITIZE=1`
+  and `go test ./...`.
+- Windows check, once per unit: MSYS2 UCRT64 at `D:\msys64` (g++ 14), on a
+  Windows-side checkout, with `make check STRICT=1`.
+- Sibling repos, all on the Windows side: `poryscript-pls` and
+  `poryscript-playground` next to this repo under
+  `D:\Documents\GoWork\src\github.com\huderlem\`, and the VS Code extension
+  at `D:\Documents\JavaScript Projects\poryscript-language`.
+- A local pokeemerald-expansion checkout, for checking Makefile variable
+  clashes and as a differential-test corpus:
+  `D:\Documents\GBA-ROM-Hacking\pokeemerald`.
+
 ## Layout
 
 ```
@@ -62,7 +83,7 @@ The Go packages stay where they are until unit 7.1.
 
 | Unit | Scope | Status |
 |---|---|---|
-| 1.1 | Build skeleton: `Makefile` targets, vendored json11 and doctest, `.gitattributes` keeping C++ test sources LF (fixtures are already covered), CI job with ASan/UBSan | todo |
+| 1.1 | Build skeleton: `Makefile` targets, vendored json11 and doctest, `.gitattributes` keeping C++ sources LF, CI workflow | done |
 | 1.2 | `goutil`: ported Go standard-library helpers (strings, UTF-8, generated Unicode tables, `strconv.ParseInt`, `fmtSprintf`) + tests | todo |
 | 1.3 | `token` | todo |
 | 1.4 | `lexer` + tests | todo |
@@ -126,7 +147,11 @@ The Go packages stay where they are until unit 7.1.
   depends on both.
 - **Error text**: `PORYSCRIPT ERROR: ...` messages stay identical.
 - **JSON decoding**: Go matches keys case-insensitively and rejects wrong
-  types; json11 does neither by default. Error text will differ.
+  types; json11 does neither by default. Error text will differ. json11 also
+  truncates `2.9` to 2, reads a string or boolean as 0, cannot tell `1.0`
+  from `1`, is undefined for numbers that do not fit an `int`, keeps both of
+  `{"n":1,"N":2}` (Go: last wins), and rejects nesting deeper than 200.
+  `tests/json11_test.cpp` records the behaviour the port relies on.
 - **Unicode**: the lexer accepts any Unicode letter in identifiers, so the port
   carries generated tables matching the Go version used for releases.
 - **`strconv.ParseInt` base-0 rules** (`0435` octal, `09` an error) and its
@@ -145,6 +170,16 @@ The Go packages stay where they are until unit 7.1.
   column is right).
 - **Regexes in pls**: Go uses RE2 syntax; `std::regex` differs. The pattern
   compiled from a variable in `parse/token.go` needs tracing before 5.2.
+
+## Not yet verified
+
+- **clang and macOS**: nothing has been compiled with clang++ or run on
+  macOS. Unit 1.1 was built with g++ 11 (WSL) and g++ 14 (MSYS2 UCRT64), and
+  the Makefile was run under GNU make 3.81 built from source.
+- **CI**: `.github/workflows/cpp-dev.yml` has never run; the branch is local.
+- **`tests/difftest.sh`**: not run on macOS or through `shellcheck`.
+- **Go's `vendor/` handling**: `go.mod` says `go 1.13`, so Go ignores the
+  top-level `vendor/` directory. Do not raise it while Go code remains.
 
 ## Open decisions
 
@@ -170,3 +205,5 @@ The Go packages stay where they are until unit 7.1.
 | 2026-12-21 | Parse-error fixtures assert the UTF-8 columns and the full error text, which the old Go table declared but never compared. Values come from real parser output. |
 | 2026-12-21 | Fix the end-of-input UTF-8 column and the random font ID list order in Go before the port (unit 0.4), rather than reproducing them in C++. |
 | 2026-12-21 | Fix the raw-string and leading-zero number end columns in Go (unit 0.5). The other lexer oddities found in review are kept and reproduced by the port. |
+| 2026-12-21 | The developer build switches are `STRICT=1` and `SANITIZE=1`, not `DEBUG`: pokeemerald-expansion passes `DEBUG` and `BUILD` down to tool Makefiles, and a ROM build must never get `-Werror`. |
+| 2026-12-21 | `make check` builds and runs the C++ tests. The default `make` target keeps building the Go binary until unit 2.1. |
