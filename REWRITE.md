@@ -90,7 +90,7 @@ The Go packages stay where they are until unit 7.1.
 | 1.4 | `lexer` + tests | done |
 | 1.5 | `ast` | done |
 | 1.6 | `parse_error` + tests | done |
-| 1.7 | `formattext` + font config loading + tests. Comes before the parser, which calls `LoadFontConfig` | todo |
+| 1.7 | `formattext` + font config loading + tests. Comes before the parser, which calls `LoadFontConfig` | done |
 | 1.8 | `parser` + tests (may split: top-level statements / expressions and control flow / compile-time switches) | todo |
 | 1.9 | `emitter` (`chunk`, `branch`, `emitter`) + fixture runner | todo |
 
@@ -153,6 +153,10 @@ The Go packages stay where they are until unit 7.1.
   truncates `2.9` to 2, reads a string or boolean as 0, cannot tell `1.0`
   from `1`, is undefined for numbers that do not fit an `int`, keeps both of
   `{"n":1,"N":2}` (Go: last wins), and rejects nesting deeper than 200.
+  For duplicate keys, Go merges objects, reuses array elements, and keeps an
+  earlier string, number or boolean when a later value is `null`; json11 keeps
+  one value only. Go replaces lone surrogates and invalid UTF-8 in strings with
+  U+FFFD; json11 keeps the bytes.
   `tests/json11_test.cpp` records the behaviour the port relies on.
 - **Unicode**: the lexer accepts any Unicode letter in identifiers, so the port
   carries generated tables matching the Go version used for releases.
@@ -174,10 +178,34 @@ The Go packages stay where they are until unit 7.1.
   constants out of order across files, which emptied the `keywords` table. Header
   constants are `static const` instead; see "Types and values" in `STYLE.md`.
 - **Regexes in `textReplacements`**: 4.0.0 uses `std::regex` (ECMAScript), not
-  Go's RE2. Patterns match bytes, so `.` or a class such as `[é]` can split a
-  UTF-8 character; `(?i)`, `(?m)` and named groups are errors; error text for a
-  bad pattern comes from the platform's standard library. The README's
-  "Go-flavored" wording must change in unit 7.1. See `regexp` in `STYLE.md`.
+  Go's RE2. The README's "Go-flavored" wording must change in unit 7.1. See
+  `regexp` in `STYLE.md`. Tested with libstdc++ 11 and libc++ 14; Apple's
+  version is untested. Users can hit these differences:
+  - Patterns match bytes, so `.` or a class such as `[é]` can split a UTF-8
+    character, `é+` repeats only its last byte (write `(?:é)+`), and `\B` can
+    match between its bytes, so a replacement there produces invalid UTF-8.
+  - `(?i)`, `(?m)`, named groups and an unescaped literal `{` are errors. The
+    error text comes from the platform's standard library.
+  - libstdc++ rejects `[a-é]`; libc++ accepts it bytewise. libstdc++ accepts
+    `\A`, `\z`, `\pL` and `\Q...\E`, but reads the escapes as plain letters (`\A`
+    matches an `A`); libc++ rejects them. libc++ also rejects a literal `}` or
+    `]`, `[]a]` and `\_`.
+  - libc++ matches `^` again at the end of each match, and misses an empty match
+    of `$` or `\b` at the end of the text.
+  - Any repetition (`a+`, `.*`, `(?:a|b)*`) over a run of tens of thousands of
+    matching characters (thousands with a 1 MB stack) overflows the stack in
+    libstdc++'s recursive matcher.
+  - libc++ throws `std::regex_error` at match time for a pattern it finds too
+    complex (`(a+)+b` on 18 `a`s); libstdc++ backtracks exponentially instead.
+    `main` catches it. The pls handlers (unit 5.5) must catch
+    `const std::exception&` around parsing, not only `ParseError`, for this and
+    for the bad-pattern error below.
+- **Bad `textReplacements` patterns**: a regex that fails to compile is a hard
+  error (`PORYSCRIPT ERROR`, exit 1) as soon as the font config is loaded, in
+  lint mode too. Go 3.6.x is left as it is: it warned at most once, exited 0, and
+  inserted the bad rule's replacement around every character of the strings
+  after the first `format()`. Patterns that only Go accepts (`(?i)x`, an
+  unescaped `{`) now stop the build.
 - **Regexes in pls**: Go uses RE2 syntax; `std::regex` differs. The pattern
   compiled from a variable in `parse/token.go` needs tracing before 5.2.
 
@@ -185,10 +213,10 @@ The Go packages stay where they are until unit 7.1.
 
 - **macOS**: nothing has been run on macOS or built with Apple's clang++.
   Unit 1.1 was built with g++ 11 (WSL) and g++ 14 (MSYS2 UCRT64), and the
-  Makefile was run under GNU make 3.81 built from source. Units 1.2 to 1.5
+  Makefile was run under GNU make 3.81 built from source. Units 1.2 to 1.7
   were built with g++ 11 and clang++ 14 (both WSL) and g++ 14 (MSYS2 UCRT64).
-- **MSYS2 clang++**: units 1.1 to 1.5 pass `make check STRICT=1` with clang++ 23
-  (CLANG64), run by hand during units 1.3 to 1.5. It is not part of the per-unit
+- **MSYS2 clang++**: units 1.1 to 1.7 pass `make check STRICT=1` with clang++ 23
+  (CLANG64), run by hand during units 1.3 to 1.7. It is not part of the per-unit
   Windows check or CI, and no test in `tests/` covers the initialisation order.
 - **CI**: `.github/workflows/cpp-dev.yml` has never run; the branch is local.
 - **`tests/difftest.sh`**: not run on macOS or through `shellcheck`.
@@ -220,3 +248,4 @@ None.
 | 2026-12-21 | `make check` builds and runs the C++ tests. The default `make` target keeps building the Go binary until unit 2.1. |
 | 2026-12-23 | User-written `textReplacements` regexes use `std::regex` (ECMAScript). A custom RE2-compatible engine was considered and rejected as far too much code for what poryscript needs. The differences from Go are accepted and documented. |
 | 2026-12-23 | `formattext` is ported before the parser (units renumbered: 1.6 `parse_error`, 1.7 `formattext`, 1.8 `parser`, 1.9 `emitter`), because the parser cannot be built without `LoadFontConfig`. |
+| 2026-12-23 | A `textReplacements` regex that fails to compile is a hard error (`PORYSCRIPT ERROR`, exit 1). Go warned once and kept a partial config that corrupted later text; with `std::regex` rejecting patterns Go accepted, that would have hit configs that work today. |

@@ -1,16 +1,19 @@
 #include <cstdint>
 #include <limits>
+#include <regex>
 #include <string>
 #include <tuple>
 #include <vector>
 
 #include "doctest.h"
+#include "json11.hpp"
 
 #include "goutil.h"
 
 namespace poryscript {
 
-// The expected values come from running the real functions with Go 1.19.13.
+// The expected values come from running the real functions with Go 1.19.13, except
+// for the json functions, which have no Go namesake.
 
 TEST_CASE("fmtSprintf")
 {
@@ -681,6 +684,175 @@ TEST_CASE("strconvParseInt")
         CHECK(num == tt.want);
         CHECK(err == tt.wantErr);
     }
+}
+
+// libc++ also matches ^ at the end of the previous match, and misses $ and \b in
+// an empty string at the end of the text, so no row here depends on those.
+TEST_CASE("regexpFindAllStringSubmatchIndex")
+{
+    struct test {
+        std::string pattern;
+        std::string s;
+        std::vector<std::vector<int>> want;
+    };
+    std::vector<test> tests = {
+        {"a", "", {}},
+        {"a", "b", {}},
+        {"a*", "", {{0, 0}}},
+        {"a*", "baaac", {{0, 0}, {1, 4}, {5, 5}}},
+        {"x*", "aé♂", {{0, 0}, {1, 1}, {3, 3}, {6, 6}}},
+        {"x*", "a\xff" "b", {{0, 0}, {1, 1}, {2, 2}, {3, 3}}},
+        {"(?:é)?", "aéé", {{0, 0}, {1, 3}, {3, 5}}},
+        {R"(\b)", "a é bc.", {{0, 0}, {1, 1}, {5, 5}, {7, 7}}},
+        {"^a", "aba", {{0, 1}}},
+        {"a|ab", "abab", {{0, 1}, {2, 3}}},
+        {"(a)?b", "abb", {{0, 2, 0, 1}, {2, 3, -1, -1}}},
+        {"(a+)(b*)", "aabab", {{0, 3, 0, 2, 2, 3}, {3, 5, 3, 4, 4, 5}}},
+        {"(a)|(é)", "éa", {{0, 2, -1, -1, 0, 2}, {2, 3, 2, 3, -1, -1}}},
+        {R"(\\h(\d+))", R"(x\h30y\h5\h)", {{1, 5, 3, 5}, {6, 9, 8, 9}}},
+        {R"(\{[^}]*\})", "{A é}{}{B", {{0, 6}, {6, 8}}},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.pattern);
+        CAPTURE(tt.s);
+        CHECK(regexpFindAllStringSubmatchIndex(std::regex(tt.pattern), tt.s) == tt.want);
+    }
+}
+
+TEST_CASE("regexpExpandString")
+{
+    // The match of (a+)(x)?(é)
+    std::string src = "_aaé_";
+    std::vector<int> match = {1, 5, 1, 3, -1, -1, 3, 5};
+    struct test {
+        std::string tmpl;
+        std::string want;
+    };
+    std::vector<test> tests = {
+        {"", ""},
+        {"no groups", "no groups"},
+        {"$0", "aaé"},
+        {"$1", "aa"},
+        {"${1}", "aa"},
+        {"$1$3", "aaé"},
+        {"<${3}>", "<é>"},
+        {"$2", ""},
+        {"$4", ""},
+        {"$10", ""},
+        {"$$", "$"},
+        {"$$1", "$1"},
+        {"$1x", ""},
+        {"${1}x", "aax"},
+        {"$1_", ""},
+        {"$1é", ""},
+        {"$1٣", ""},
+        {"$1-", "aa-"},
+        {"$x", ""},
+        {"${x}", ""},
+        {"$é", ""},
+        {"$01", ""},
+        {"$", "$"},
+        {"a$", "a$"},
+        {"$1$", "aa$"},
+        {"a$$", "a$"},
+        {"$-", "$-"},
+        {"$ 1", "$ 1"},
+        {"${", "${"},
+        {"${}", "${}"},
+        {"${1", "${1"},
+        {"${1-}", "${1-}"},
+        {"$999999999", ""},
+        {"$2147483648", ""},
+        {"$99999999999999999999", ""},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.tmpl);
+        CHECK(regexpExpandString(tt.tmpl, src, match) == tt.want);
+    }
+
+    // The match of (a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(é)
+    src = "abcdefghijké";
+    match = {0, 13, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 13};
+    CHECK(regexpExpandString("$9", src, match) == "i");
+    CHECK(regexpExpandString("$10", src, match) == "j");
+    CHECK(regexpExpandString("${12}", src, match) == "é");
+    CHECK(regexpExpandString("$13", src, match) == "");
+    CHECK(regexpExpandString("$09", src, match) == "");
+}
+
+TEST_CASE("jsonField")
+{
+    json11::Json json = json11::Json::object{
+        {"numLines", 1}, {"NUMLINES", 2}, {"MaxLineLength", 3}, {"null", nullptr}, {"é", 4}, {"a@", 5}, {"AZ", 6}, {"a[", 7}};
+    CHECK(jsonField(json, "numLines").int_value() == 1);
+    CHECK(jsonField(json, "maxLineLength").int_value() == 3);
+    CHECK(jsonField(json, "é").int_value() == 4);
+    CHECK(jsonField(json, "null").is_null());
+    CHECK(jsonField(json, "missing").is_null());
+    CHECK(jsonField(json, "maxLineLengt").is_null());
+    CHECK(jsonField(json, "maxLineLengthX").is_null());
+    CHECK(jsonField(json, "É").is_null());
+    CHECK(jsonField(json, "a`").is_null());
+    CHECK(jsonField(json, "az").int_value() == 6);
+    CHECK(jsonField(json, "a{").is_null());
+    CHECK(jsonField(json11::Json("text"), "numLines").is_null());
+    CHECK(jsonField(json11::Json(), "numLines").is_null());
+    // With no exact match, the first key in byte order is used.
+    CHECK(jsonField(json, "numlines").int_value() == 2);
+}
+
+TEST_CASE("jsonCheckType")
+{
+    std::string err;
+    jsonCheckType(json11::Json("text"), json11::Json::STRING, "name", err);
+    CHECK(err == "");
+    jsonCheckType(json11::Json(), json11::Json::STRING, "name", err);
+    CHECK(err == "");
+    jsonCheckType(json11::Json(5), json11::Json::STRING, "name", err);
+    CHECK(err == "invalid JSON value for 'name': expected a string");
+    err = "";
+    jsonCheckType(json11::Json(5), json11::Json::BOOL, "name", err);
+    CHECK(err == "invalid JSON value for 'name': expected a boolean");
+    err = "";
+    jsonCheckType(json11::Json(5), json11::Json::ARRAY, "name", err);
+    CHECK(err == "invalid JSON value for 'name': expected an array");
+    err = "";
+    jsonCheckType(json11::Json(5), json11::Json::OBJECT, "name", err);
+    CHECK(err == "invalid JSON value for 'name': expected an object");
+    // The first error is kept.
+    jsonCheckType(json11::Json(5), json11::Json::STRING, "other", err);
+    CHECK(err == "invalid JSON value for 'name': expected an object");
+}
+
+TEST_CASE("jsonInt")
+{
+    struct test {
+        json11::Json json;
+        int want = 0;
+        std::string wantErr;
+    };
+    std::vector<test> tests = {
+        {5, 5, ""},
+        {-5, -5, ""},
+        {nullptr, 0, ""},
+        {2147483647.0, 2147483647, ""},
+        {-2147483648.0, std::numeric_limits<int>::min(), ""},
+        {2147483648.0, 0, "invalid JSON value for 'name': expected an integer"},
+        {-2147483649.0, 0, "invalid JSON value for 'name': expected an integer"},
+        {2.9, 0, "invalid JSON value for 'name': expected an integer"},
+        {"5", 0, "invalid JSON value for 'name': expected a number"},
+        {true, 0, "invalid JSON value for 'name': expected a number"},
+    };
+    for (int i = 0; i < int(tests.size()); i++) {
+        const test& tt = tests[i];
+        CAPTURE(i);
+        std::string err;
+        CHECK(jsonInt(tt.json, "name", err) == tt.want);
+        CHECK(err == tt.wantErr);
+    }
+    std::string err = "earlier error";
+    CHECK(jsonInt(2.9, "name", err) == 0);
+    CHECK(err == "earlier error");
 }
 
 }  // namespace poryscript

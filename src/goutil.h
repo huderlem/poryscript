@@ -2,9 +2,12 @@
 
 #include <cstdint>
 #include <functional>
+#include <regex>
 #include <string>
 #include <tuple>
 #include <vector>
+
+#include "json11.hpp"
 
 namespace poryscript {
 
@@ -72,5 +75,36 @@ bool unicodeIsSpace(char32_t r);
 // The error text prints a non-ASCII character in s as it is, where Go escapes
 // the unprintable ones (U+00A0 as \u00a0).
 std::tuple<int64_t, std::string> strconvParseInt(const std::string& s);
+
+// The regexp functions match Go's, given what std::regex matches: re is an
+// ECMAScript pattern that is matched byte by byte, where Go's is RE2 syntax
+// matched character by character. As in Go, ^ and \b take the text before the
+// current search position into account.
+
+// Matches Go's re.FindAllStringSubmatchIndex(s, -1).
+std::vector<std::vector<int>> regexpFindAllStringSubmatchIndex(const std::regex& re, const std::string& s);
+
+// Matches Go's string(re.ExpandString(nil, tmpl, src, match)), for an re
+// without named groups, which ECMAScript doesn't have.
+std::string regexpExpandString(const std::string& tmpl, const std::string& src, const std::vector<int>& match);
+
+// Finds the value that Go's json.Unmarshal stores in the struct field tagged
+// name: an exact match for the key, or else an ASCII case-insensitive one. A
+// missing key, or a json that isn't an object, gives a null value. Go uses the
+// last matching key in the file. json11 doesn't keep the order of the keys, so
+// if several match, this uses the exact one, or else the first in byte order.
+// Store the result in a local before looping over its object_items() or
+// array_items(), which are references into it.
+json11::Json jsonField(const json11::Json& json, const std::string& name);
+
+// Records an error in err if Go's json.Unmarshal couldn't store json in a Go
+// value of the given type. A null is always allowed. Like Go, it keeps the first
+// error, so that the caller can go on to the other fields. name is only used in
+// the error text, which differs from Go's.
+void jsonCheckType(const json11::Json& json, json11::Json::Type type, const std::string& name, std::string& err);
+
+// Returns json as an int. If it isn't an integer or doesn't fit in an int, this
+// returns 0 and records an error in err, like jsonCheckType.
+int jsonInt(const json11::Json& json, const std::string& name, std::string& err);
 
 }  // namespace poryscript

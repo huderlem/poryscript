@@ -1,14 +1,18 @@
 #include "goutil.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
 #include <limits>
+#include <regex>
 #include <string>
 #include <tuple>
 #include <vector>
+
+#include "json11.hpp"
 
 #include "unicode_tables.h"
 
@@ -23,6 +27,9 @@ static int lower(int c);
 static bool underscoreOK(const std::string& s);
 static std::string parseIntError(const std::string& s, const std::string& err);
 static std::string quote(const std::string& s);
+static std::tuple<int, int, bool> extract(const std::string& str, int start);
+static bool equalFoldASCII(const std::string& s, const std::string& t);
+static int lowerASCII(int c);
 
 static const std::string errRange = "value out of range";
 static const std::string errSyntax = "invalid syntax";
@@ -528,6 +535,209 @@ static std::string quote(const std::string& s)
     }
     sb += "\"";
     return sb;
+}
+
+std::vector<std::vector<int>> regexpFindAllStringSubmatchIndex(const std::regex& re, const std::string& s)
+{
+    std::vector<std::vector<int>> result;
+    int end = int(s.size());
+    int pos = 0;
+    int prevMatchEnd = -1;
+    while (pos <= end) {
+        std::regex_constants::match_flag_type flags = std::regex_constants::match_default;
+        if (pos > 0) {
+            flags = std::regex_constants::match_prev_avail;
+        }
+        std::smatch match;
+        if (!std::regex_search(s.begin() + pos, s.end(), match, re, flags)) {
+            break;
+        }
+        std::vector<int> matches;
+        for (const std::ssub_match& group : match) {
+            matches.push_back(group.matched ? int(group.first - s.begin()) : -1);
+            matches.push_back(group.matched ? int(group.second - s.begin()) : -1);
+        }
+
+        bool accept = true;
+        if (matches[1] == pos) {
+            // We've found an empty match.
+            if (matches[0] == prevMatchEnd) {
+                // We don't allow an empty match right
+                // after a previous match, so ignore it.
+                accept = false;
+            }
+            int width = 0;
+            std::tie(std::ignore, width) = utf8DecodeRuneInString(s, pos);
+            if (width > 0) {
+                pos += width;
+            } else {
+                pos = end + 1;
+            }
+        } else {
+            pos = matches[1];
+        }
+        prevMatchEnd = matches[1];
+
+        if (accept) {
+            result.push_back(matches);
+        }
+    }
+    return result;
+}
+
+std::string regexpExpandString(const std::string& tmpl, const std::string& src, const std::vector<int>& match)
+{
+    std::string sb;
+    int start = 0;
+    while (start < int(tmpl.size())) {
+        int dollar = indexFrom(tmpl, "$", start);
+        if (dollar < 0) {
+            break;
+        }
+        sb += tmpl.substr(start, dollar - start);
+        start = dollar + 1;
+        if (start < int(tmpl.size()) && tmpl[start] == '$') {
+            // Treat $$ as $.
+            sb += '$';
+            start++;
+            continue;
+        }
+        auto [num, rest, ok] = extract(tmpl, start);
+        if (!ok) {
+            // Malformed; treat $ as raw text.
+            sb += '$';
+            continue;
+        }
+        start = rest;
+        if (num >= 0 && 2 * num + 1 < int(match.size()) && match[2 * num] >= 0) {
+            sb += src.substr(match[2 * num], match[2 * num + 1] - match[2 * num]);
+        }
+    }
+    sb += tmpl.substr(start);
+    return sb;
+}
+
+// Matches Go's regexp.extract(str[start:]), which reads a leading "name" or
+// "{name}". Returns the group number, or -1 if the name isn't a number, and the
+// offset in str of the text after it.
+static std::tuple<int, int, bool> extract(const std::string& str, int start)
+{
+    bool brace = false;
+    if (start < int(str.size()) && str[start] == '{') {
+        brace = true;
+        start++;
+    }
+    char32_t ch = 0;
+    int size = 0;
+    int i = start;
+    for (; i < int(str.size()); i += size) {
+        std::tie(ch, size) = utf8DecodeRuneInString(str, i);
+        if (!unicodeIsLetter(ch) && !unicodeIsDigit(ch) && ch != '_') {
+            break;
+        }
+    }
+    if (i == start) {
+        // empty name is not okay
+        return {0, 0, false};
+    }
+    std::string name = str.substr(start, i - start);
+    if (brace) {
+        if (i >= int(str.size()) || str[i] != '}') {
+            // missing closing brace
+            return {0, 0, false};
+        }
+        i++;
+    }
+
+    // Parse number.
+    int num = 0;
+    for (char c : name) {
+        if (c < '0' || '9' < c || num >= 100000000) {
+            num = -1;
+            break;
+        }
+        num = num * 10 + (c - '0');
+    }
+    // Disallow leading zeros.
+    if (name[0] == '0' && name.size() > 1) {
+        num = -1;
+    }
+    return {num, i, true};
+}
+
+json11::Json jsonField(const json11::Json& json, const std::string& name)
+{
+    if (json.object_items().count(name) == 0) {
+        for (const auto& [key, value] : json.object_items()) {
+            if (equalFoldASCII(key, name)) {
+                return value;
+            }
+        }
+    }
+    return json[name];
+}
+
+static bool equalFoldASCII(const std::string& s, const std::string& t)
+{
+    if (s.size() != t.size()) {
+        return false;
+    }
+    for (int i = 0; i < int(s.size()); i++) {
+        if (lowerASCII(s[i]) != lowerASCII(t[i])) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static int lowerASCII(int c)
+{
+    if ('A' <= c && c <= 'Z') {
+        return c + ('a' - 'A');
+    }
+    return c;
+}
+
+void jsonCheckType(const json11::Json& json, json11::Json::Type type, const std::string& name, std::string& err)
+{
+    if (json.is_null() || json.type() == type || !err.empty()) {
+        return;
+    }
+    std::string typeName;
+    switch (type) {
+    case json11::Json::NUL:
+        typeName = "null";
+        break;
+    case json11::Json::NUMBER:
+        typeName = "a number";
+        break;
+    case json11::Json::BOOL:
+        typeName = "a boolean";
+        break;
+    case json11::Json::STRING:
+        typeName = "a string";
+        break;
+    case json11::Json::ARRAY:
+        typeName = "an array";
+        break;
+    case json11::Json::OBJECT:
+        typeName = "an object";
+        break;
+    }
+    err = fmtSprintf("invalid JSON value for '%s': expected %s", name.c_str(), typeName.c_str());
+}
+
+int jsonInt(const json11::Json& json, const std::string& name, std::string& err)
+{
+    jsonCheckType(json, json11::Json::NUMBER, name, err);
+    double number = json.number_value();
+    if (number < std::numeric_limits<int>::min() || std::numeric_limits<int>::max() < number || number != std::floor(number)) {
+        if (err.empty()) {
+            err = fmtSprintf("invalid JSON value for '%s': expected an integer", name.c_str());
+        }
+        return 0;
+    }
+    return json.int_value();
 }
 
 }  // namespace poryscript
