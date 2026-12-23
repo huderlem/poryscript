@@ -89,9 +89,10 @@ The Go packages stay where they are until unit 7.1.
 | 1.3 | `token` | done |
 | 1.4 | `lexer` + tests | done |
 | 1.5 | `ast` | done |
-| 1.6 | `parse_error` and `parser` + tests (may split: top-level statements / expressions and control flow / compile-time switches) | todo |
-| 1.7 | `formattext` + font config loading + tests. Blocked on the open regex decision below | todo |
-| 1.8 | `emitter` (`chunk`, `branch`, `emitter`) + fixture runner | todo |
+| 1.6 | `parse_error` + tests | done |
+| 1.7 | `formattext` + font config loading + tests. Comes before the parser, which calls `LoadFontConfig` | todo |
+| 1.8 | `parser` + tests (may split: top-level statements / expressions and control flow / compile-time switches) | todo |
+| 1.9 | `emitter` (`chunk`, `branch`, `emitter`) + fixture runner | todo |
 
 ### Phase 2 — CLI and release (poryscript)
 
@@ -172,6 +173,11 @@ The Go packages stay where they are until unit 7.1.
 - **Static initialisation order**: MSYS2's clang++ initialises `inline` header
   constants out of order across files, which emptied the `keywords` table. Header
   constants are `static const` instead; see "Types and values" in `STYLE.md`.
+- **Regexes in `textReplacements`**: 4.0.0 uses `std::regex` (ECMAScript), not
+  Go's RE2. Patterns match bytes, so `.` or a class such as `[é]` can split a
+  UTF-8 character; `(?i)`, `(?m)` and named groups are errors; error text for a
+  bad pattern comes from the platform's standard library. The README's
+  "Go-flavored" wording must change in unit 7.1. See `regexp` in `STYLE.md`.
 - **Regexes in pls**: Go uses RE2 syntax; `std::regex` differs. The pattern
   compiled from a variable in `parse/token.go` needs tracing before 5.2.
 
@@ -191,10 +197,7 @@ The Go packages stay where they are until unit 7.1.
 
 ## Open decisions
 
-- **Regex engine for user-written `textReplacements` patterns** (font config).
-  The README promises Go-flavoured regexes. `std::regex` differs: character
-  classes match bytes, so `[é]` corrupts UTF-8; `(?i)`, `(?m)` and named groups
-  throw; `$1x` expands differently. Needed before unit 1.7.
+None.
 
 ## Decision log
 
@@ -215,3 +218,5 @@ The Go packages stay where they are until unit 7.1.
 | 2026-12-21 | Fix the raw-string and leading-zero number end columns in Go (unit 0.5). The other lexer oddities found in review are kept and reproduced by the port. |
 | 2026-12-21 | The developer build switches are `STRICT=1` and `SANITIZE=1`, not `DEBUG`: pokeemerald-expansion passes `DEBUG` and `BUILD` down to tool Makefiles, and a ROM build must never get `-Werror`. |
 | 2026-12-21 | `make check` builds and runs the C++ tests. The default `make` target keeps building the Go binary until unit 2.1. |
+| 2026-12-23 | User-written `textReplacements` regexes use `std::regex` (ECMAScript). A custom RE2-compatible engine was considered and rejected as far too much code for what poryscript needs. The differences from Go are accepted and documented. |
+| 2026-12-23 | `formattext` is ported before the parser (units renumbered: 1.6 `parse_error`, 1.7 `formattext`, 1.8 `parser`, 1.9 `emitter`), because the parser cannot be built without `LoadFontConfig`. |
