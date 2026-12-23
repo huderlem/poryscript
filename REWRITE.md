@@ -86,7 +86,7 @@ The Go packages stay where they are until unit 7.1.
 |---|---|---|
 | 1.1 | Build skeleton: `Makefile` targets, vendored json11 and doctest, `.gitattributes` keeping C++ sources LF, CI workflow | done |
 | 1.2 | `goutil`: ported Go standard-library helpers (strings, UTF-8, generated Unicode tables, `strconv.ParseInt`, `fmtSprintf`) + tests | done |
-| 1.3 | `token` | todo |
+| 1.3 | `token` | done |
 | 1.4 | `lexer` + tests | todo |
 | 1.5 | `ast` | todo |
 | 1.6 | `parse_error` and `parser` + tests (may split: top-level statements / expressions and control flow / compile-time switches) | todo |
@@ -169,6 +169,9 @@ The Go packages stay where they are until unit 7.1.
   after the NUL; a lone `\r` is whitespace but not a line break; an illegal
   multi-byte character's token has the wrong start byte column (its UTF-8
   column is right).
+- **Static initialisation order**: MSYS2's clang++ initialises `inline` header
+  constants out of order across files, which emptied the `keywords` table. Header
+  constants are `static const` instead; see "Types and values" in `STYLE.md`.
 - **Regexes in pls**: Go uses RE2 syntax; `std::regex` differs. The pattern
   compiled from a variable in `parse/token.go` needs tracing before 5.2.
 
@@ -176,8 +179,11 @@ The Go packages stay where they are until unit 7.1.
 
 - **macOS**: nothing has been run on macOS or built with Apple's clang++.
   Unit 1.1 was built with g++ 11 (WSL) and g++ 14 (MSYS2 UCRT64), and the
-  Makefile was run under GNU make 3.81 built from source. Unit 1.2 was built
-  with g++ 11 and clang++ 14 (both WSL) and g++ 14 (MSYS2 UCRT64).
+  Makefile was run under GNU make 3.81 built from source. Units 1.2 and 1.3
+  were built with g++ 11 and clang++ 14 (both WSL) and g++ 14 (MSYS2 UCRT64).
+- **MSYS2 clang++**: units 1.1 to 1.3 pass `make check STRICT=1` with clang++ 23
+  (CLANG64), run once by hand during unit 1.3. It is not part of the per-unit
+  Windows check or CI, and no test in `tests/` covers the initialisation order.
 - **CI**: `.github/workflows/cpp-dev.yml` has never run; the branch is local.
 - **`tests/difftest.sh`**: not run on macOS or through `shellcheck`.
 - **Go's `vendor/` handling**: `go.mod` says `go 1.13`, so Go ignores the
