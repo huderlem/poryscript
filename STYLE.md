@@ -21,7 +21,7 @@ This is how the C++ port of Poryscript is written. The port should read like the
 
 - Each Go file becomes one header and one source in `src/`, with the same base name: `token`, `lexer`, `ast`, `parse_error`, `parser`, `formattext`, `emitter`, `chunk`, `branch`, `refactor`, `main` (no header). Go standard-library helpers live in `src/goutil.h`/`.cpp`, and the Unicode tables they use in `src/unicode_tables.h`/`.cpp`.
 - A header holds struct definitions, function declarations and constants. Every function body goes in the `.cpp`, even one-liners like `TokenLiteral()`. The only exception is `virtual ~Statement() = default;` and the other `= default` virtual destructors.
-- Header structs follow Go's order, except that a type used by value moves up above its first user (`Identifier` above `ScriptStatement`).
+- Header structs follow Go's order, except that a type used by value, or as a smart pointer's or container's element, moves up above its first user (`BlockStatement` and `Identifier` above `ScriptStatement`). Types that move above the same user keep Go's order among themselves.
 - Definitions in a `.cpp` follow the Go file's order, so diffs line up. After the includes, each `.cpp` declares all of its `static` functions, in definition order.
 - An unexported (camelCase) Go function is `static` in its `.cpp`. If another file or a test calls it, it is declared instead at the bottom of the header, under `// Internal to the <package> package.`
 - Use `#pragma once`. Include what you use; use a forward declaration only to break a header cycle.
@@ -71,6 +71,7 @@ this->returnID = newChunk->id;
 - Go composite literals:
   - Built straight into a field or a fresh local: assign the fields in place, one per line, in Go's order.
   - Passed to `append`, a call or `return`: first build it in a local named `new` plus the type name (`newSourceLinePosition`, `newWarning`), then pass that. If the name is taken in that scope, wrap the build in its own `{ }` block.
+- An embedded Go field becomes an ordinary field named after its type, which is how Go code refers to it: `poryscript::ComparisonValueType ComparisonValueType = NormalComparison;`.
 - Constructors set fields in a member-initialiser list, in declaration order (`-Wreorder` checks this), never by assignment in the body. Statements Go runs after its composite literal go in the body:
 
 ```go
@@ -106,7 +107,7 @@ for (int i = 0; i < int(line.size()); i += size) {
 
 | Go | C++ | Notes |
 |---|---|---|
-| `[]T` | `std::vector<T>` | `append(xs, ys...)` is `xs.insert(xs.end(), ys.begin(), ys.end())`. For move-only elements, use a `for` loop with `std::move`. |
+| `[]T` | `std::vector<T>` | `append(xs, ys...)` is `xs.insert(xs.end(), ys.begin(), ys.end())`. For move-only elements, use a `for` loop with `std::move`. If `ys` is a call, store its result in a local first (`bodyChildren`), because both iterators must come from the same vector. `append([]T{x}, ys...)` starts from a local built as `std::vector<T> xs = {x};`. |
 | `xs[a:b]` | `std::vector<T>(xs.begin() + a, xs.begin() + b)` | A copy. None of the Go code writes through a slice alias. |
 | `map[K]V` | `std::map<K, V>` | Ordered and deterministic. Iteration is in byte order, the same order as Go's `sort.Strings`, so where Go collects and sorts map keys (the valid fontIDs list in `FormatText`) a plain loop over the map gives the same result. |
 | `map[K]struct{}` | `std::set<K>` | |
@@ -129,7 +130,7 @@ Every pointer-typed Go field is listed here. A new one goes in this table first.
 | `IfStatement`/`WhileStatement`/`DoWhileStatement.Consequence` | `std::unique_ptr<ConditionExpression>` |
 | `IfStatement.ElifConsequences`, `SwitchStatement.Cases` | `std::vector<std::unique_ptr<...>>` |
 | `SwitchStatement.DefaultCase` | `std::unique_ptr<SwitchCase>` |
-| `SwitchCase.Body` | `std::shared_ptr<BlockStatement>`: the default body is stored in `Cases` and in `DefaultCase` |
+| `SwitchCase.Body` | `std::shared_ptr<BlockStatement>`: the default body is stored in `Cases` and in `DefaultCase`. `parseSwitchBlockStatement` returns a `std::shared_ptr<BlockStatement>` for the same reason |
 | `MapScript.Script`, `TableMapScriptEntry.Script` | `std::unique_ptr<ScriptStatement>` |
 | `BinaryExpression.Left`/`Right`, `ConditionExpression.Expression` | `std::unique_ptr<BooleanExpression>` |
 | `OperatorExpression.PreambleStatement` | `std::unique_ptr<CommandStatement>` |
@@ -150,6 +151,7 @@ Every pointer-typed Go field is listed here. A new one goes in this table first.
 | `chunkBodies map[int]*strings.Builder` | `std::map<int, std::string>`, with `std::string& sb = chunkBodies[chunkID];` |
 | `compiledTextReplacement.regex` | open (see `regexp` below) |
 
+- A Go local that copies a struct which is move-only in C++ (`frame := ms.TableMapScripts[0].Entries[0]`) becomes a `const T&`.
 - A parameter that doesn't take ownership is `T*` or `const T*`, even when the caller holds a smart pointer; pass `.get()`.
 - A parameter that takes ownership (`parseRightSideExpression`'s `left`) is a `std::unique_ptr<T>` by value, passed with `std::move`.
 - Compare with `nullptr` explicitly, and use `has_value()` on optionals. Never write `new` or `delete`.
