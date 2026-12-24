@@ -8,6 +8,7 @@ test case, add a directory; no code changes are needed.
 Each subdirectory is one test case. Directory names are the snake_case names
 of the Go tests they came from (`emit_do_while` was `TestEmitDoWhile`); the
 five `emit_poryswitch_statements_*` cases came from one table-driven test.
+`control_flow_edges` was added later, for paths the other cases don't reach.
 
 ### Files
 

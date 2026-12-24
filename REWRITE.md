@@ -92,7 +92,7 @@ The Go packages stay where they are until unit 7.1.
 | 1.6 | `parse_error` + tests | done |
 | 1.7 | `formattext` + font config loading + tests. Comes before the parser, which calls `LoadFontConfig` | done |
 | 1.8 | `parser` + tests (may split: top-level statements / expressions and control flow / compile-time switches) | done |
-| 1.9 | `emitter` (`chunk`, `branch`, `emitter`) + fixture runner | todo |
+| 1.9 | `emitter` (`chunk`, `branch`, `emitter`) + fixture runner | done |
 
 ### Phase 2 — CLI and release (poryscript)
 
@@ -210,6 +210,12 @@ The Go packages stay where they are until unit 7.1.
 - **Negative `var_name_arg_position`**: Go panics with a stack trace and exit
   code 2. The port throws a `std::out_of_range`, which `main` reports as
   `PORYSCRIPT ERROR` (exit 1); its text comes from the standard library.
+- **Unchecked boolean operator as a right operand**: parser bug 3 lets
+  `if (flag(X) || flag(A) && flag(B) | flag(C)) { a }` through, and the emitter
+  then has no chunk for the right operand. Go panics with a nil dereference
+  (exit 2). The port throws a `std::runtime_error` from
+  `splitBooleanExpressionChunks`, which `main` reports as `PORYSCRIPT ERROR`
+  (exit 1).
 - **Deep nesting overflows the stack.** Go's stacks grow; C++'s do not. With a
   1 MB stack the parser segfaults at about 590 nested `if`s, 2,270 nested
   parentheses in a condition, or 1,190 `||` terms; with 8 MB at about 4,800,
@@ -223,6 +229,9 @@ The Go packages stay where they are until unit 7.1.
   compiled from a variable in `parse/token.go` needs tracing before 5.2.
 
 ## Go parser bugs to fix before 4.0.0
+
+The section title is referred to by unit 2.3; it covers the parser bugs here
+and the emitter bugs listed after them.
 
 Found while porting `parser.go` (unit 1.8). The port reproduces each one on
 purpose, so that it stays byte-identical to Go until unit 2.2 has run. Marcus
@@ -262,14 +271,55 @@ its behaviour too. Go 3.6.x stays as it is.
 
 Items 1 to 4 and 6 were confirmed against real Go output; 5 and 7 by reading.
 
+### Go emitter bugs
+
+Found while porting and reviewing the emitter (unit 1.9), and reproduced on
+purpose like the parser bugs above. Marcus has not yet decided whether these
+are fixed for 4.0.0; item 5 may be intended. Each was confirmed against real
+Go output; "invalid" was checked with `arm-none-eabi-as`/`ld`. Bodies are
+inside `script S { ... }`.
+
+1. **A `default` body is dropped when only empty cases follow it
+   (miscompile).** `switch (var(V)) { default: foo case 2: }` emits `return`
+   and leaves `foo` unreachable (early return at `emitter.go:564`).
+2. **Trailing empty cases run the `default` body (miscompile).**
+   `switch (var(V)) { case 0: bar default: foo case 1: case 2: }` never lists
+   cases 1 and 2, so `V == 1` runs `foo`.
+3. **A `default` that shares a later case's body is processed twice**
+   (`emitter.go:535`). `switch (var(V)) { default: case 2: if (flag(F)) { foo } MyLabel: bar }`
+   emits the nested chunks twice, once as dead code. With a label in the body
+   the output is invalid (`MyLabel` defined twice).
+4. **Everything after `break` in a block is dropped, labels included.**
+   `goto(Lost) while (flag(F)) { a break Lost: c }` is invalid (undefined
+   reference to `Lost`). Harmless when no label follows.
+5. **`continue` in `do...while` skips the condition.**
+   `do { a if (flag(X)) { continue } b } while (flag(F))` jumps to the top of
+   the body, not to the test. The README says `continue` "returns to the start
+   of the loop", so this may be intended.
+6. **Autovar operands get line marker 0.** With line markers on,
+   `if (specialvar(VAR_X, Foo) == 1) { a }` emits `# 0 "file"` before
+   `compare` and no marker before the `specialvar` line, because the parser
+   gives the operand token no line number. A `switch` on an autovar does the
+   same.
+7. **The label-clash check is incomplete (invalid: symbol already defined).**
+   It misses an implicit movement label (`applymovement(1, moves(up)) S_Movement_0: b`),
+   another script's chunk label (`script S { a T_1: b } script T { if (flag(A)) { c } d }`),
+   a script named like another script's chunk label
+   (`script S { if (flag(A)) { a } b } script S_1 { c }`), and the same user
+   label written twice (`L: a L: b`).
+8. **An unchecked operator reaches the emitter** (parser bug 3).
+   `if (flag(A) && flag(B) foo flag(C)) { a }` emits `goto S_-1`, which does
+   not link. When the bad expression is the right operand of another `&&` or
+   `||`, Go panics; see "Known hazards". Fixing parser bug 3 removes both.
+
 ## Not yet verified
 
 - **macOS**: nothing has been run on macOS or built with Apple's clang++.
   Unit 1.1 was built with g++ 11 (WSL) and g++ 14 (MSYS2 UCRT64), and the
-  Makefile was run under GNU make 3.81 built from source. Units 1.2 to 1.8
+  Makefile was run under GNU make 3.81 built from source. Units 1.2 to 1.9
   were built with g++ 11 and clang++ 14 (both WSL) and g++ 14 (MSYS2 UCRT64).
-- **MSYS2 clang++**: units 1.1 to 1.8 pass `make check STRICT=1` with clang++ 23
-  (CLANG64), run by hand during units 1.3 to 1.8. It is not part of the per-unit
+- **MSYS2 clang++**: units 1.1 to 1.9 pass `make check STRICT=1` with clang++ 23
+  (CLANG64), run by hand during units 1.3 to 1.9. It is not part of the per-unit
   Windows check or CI, and no test in `tests/` covers the initialisation order.
 - **CI**: `.github/workflows/cpp-dev.yml` has never run; the branch is local.
 - **`tests/difftest.sh`**: not run on macOS or through `shellcheck`.

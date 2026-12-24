@@ -1,0 +1,116 @@
+raw `
+RawFirst:
+	.byte 1
+`
+
+movement MovementSecond {
+	walk_up
+}
+
+mart MartThird {
+	ITEM_POTION
+}
+
+mapscripts(local) LocalMapScripts {
+	MAP_SCRIPT_ON_LOAD {
+		lock
+	}
+	MAP_SCRIPT_ON_RESUME: ResumeScript
+}
+
+script WhileIsLast {
+	lock
+	while (flag(FLAG_A)) {
+		one
+		if (var(VAR_B) == 2) {
+			two
+			break
+		}
+		three
+	}
+}
+
+script BreakToNextChunk {
+	if (flag(FLAG_A)) {
+		zero
+	}
+	while {
+		one
+		break
+	}
+	two
+}
+
+script IfIsLast {
+	one
+	if (flag(FLAG_A)) {
+		two
+	}
+}
+
+script ManyElifs {
+	if (var(VAR_A) == 0) {
+		zero
+	} elif (var(VAR_A) == 1) {
+		one
+	} elif (var(VAR_A) == 2) {
+		two
+	} elif (var(VAR_A) == 3) {
+		three
+	} elif (defeated(TRAINER_A)) {
+		four
+	}
+	five
+}
+
+script ManyElifsWithElse {
+	if (var(VAR_A) == 0) {
+		zero
+	} elif (var(VAR_A) == 1) {
+		one
+	} elif (var(VAR_A) == 2) {
+		two
+	} elif (var(VAR_A) == 3) {
+		three
+	} else {
+		four
+	}
+}
+
+script SwitchWithoutDefaultIsLast {
+	switch (var(VAR_A)) {
+		case 1: one
+		case 2:
+		case 3: two
+	}
+}
+
+script SwitchWithoutDefault {
+	switch (var(VAR_A)) {
+		case 1:
+			one
+			break
+		case 2:
+			two
+	}
+	three
+}
+
+script SwitchCasesTerminate {
+	switch (var(VAR_A)) {
+		case 1: return
+		case 2: end
+	}
+	one
+}
+
+script Labels {
+	one
+LocalLabel:
+	two
+GlobalLabel(global):
+	if (flag(FLAG_A)) {
+InnerLabel:
+		three
+	}
+}

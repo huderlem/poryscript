@@ -71,6 +71,7 @@ this->returnID = newChunk->id;
 - Go composite literals:
   - Built straight into a field or a fresh local: assign the fields in place, one per line, in Go's order.
   - Passed to `append`, a call or `return`: first build it in a local named `new` plus the type name (`newSourceLinePosition`, `newWarning`), then pass that. If the name is taken in that scope, wrap the build in its own `{ }` block.
+  - `&T{...}` of a type held by `std::shared_ptr` (`*chunk`, `*jump`) follows the same two rules, starting from `auto x = std::make_shared<T>();`.
 - An embedded Go field becomes an ordinary field named after its type, which is how Go code refers to it: `poryscript::ComparisonValueType ComparisonValueType = NormalComparison;`.
 - Constructors set fields in a member-initialiser list, in declaration order (`-Wreorder` checks this), never by assignment in the body. Leave out the fields Go sets to an empty slice, map or struct, because that is their default. A by-value parameter the object keeps is moved in (`l(std::move(l))`). Statements Go runs after its composite literal go in the body:
 
@@ -111,6 +112,7 @@ for (int i = 0; i < int(line.size()); i += size) {
 | `xs[a:b]` | `std::vector<T>(xs.begin() + a, xs.begin() + b)` | A copy. None of the Go code writes through a slice alias. |
 | `map[K]V` | `std::map<K, V>` | Ordered and deterministic. Iteration is in byte order, the same order as Go's `sort.Strings`, so where Go collects and sorts map keys (the valid fontIDs list in `FormatText`) a plain loop over the map gives the same result. |
 | `map[K]struct{}` | `std::set<K>` | |
+| `map[ast.Statement]int` | `std::map<const Statement*, int>` | Keyed by node identity, as in Go. Never iterate one: the order would be that of memory addresses. |
 | struct map key (`textKey`) | a `std::pair` alias, commented with the field names | Keys need `operator<`, and we don't overload operators. |
 | `v, ok := m[k]` | `if (auto it = m.find(k); it != m.end())` | For existence only, use `m.count(k) > 0`. A key known to be present is read with `m.at(k)`. |
 | `m[k]` as a read | `m[k]`, but only where an inserted zero can't be observed | Allowed only when the map is never iterated, sized or membership-tested (`caseValues`, `jumpChunks`, `inlineTextCounts`). Read `FontConfig.Fonts` with `find` and an explicit zero fallback; an inserted entry would suppress the "unknown fontID" error. Where `parser.go` reads `p.fonts.Fonts[fontID].X`, copy the font into a local once per function, after `fontID` is final, and read the fields from it: `Fonts font;`, then `if (auto it = fonts->Fonts.find(fontID); it != fonts->Fonts.end()) { font = it->second; }`, then `maxWidth = font.MaxLineLength;`. |
@@ -118,6 +120,7 @@ for (int i = 0; i < int(line.size()); i += size) {
 | `xs[i]`, where `i` comes from user input that Go doesn't check | `xs.at(i)` | Go panics when `i` is out of range; `[]` would be undefined behavior. The only one is `var_name_arg_position`, which can be negative. |
 | `strings.Builder` | `std::string sb;` with `sb += ...` | `Len()` is `size()`, `Reset()` is `clear()`, `String()` is `sb`. A `*strings.Builder` parameter is `std::string& sb`. |
 | `s[a:b]` on a string | `s.substr(a, b - a)` | `substr` takes a length, not an end. |
+| `a, b, found := strings.Cut(s, sep)` | `int i = stringsIndex(s, sep);`, then `s.substr(0, i)` and `s.substr(i + 1)` | `found` is `i != -1`. Only the fixture runners use it, with a one-character `sep`. |
 | `len(s) > 0` | `!s.empty()` | |
 
 ## Pointers and ownership
@@ -146,7 +149,7 @@ Every pointer-typed Go field is listed here. A new one goes in this table first.
 | `*impData` | `impData` by value; nil and empty mean the same |
 | `Emitter.program` | `const Program*` |
 | `*chunk` (in `remainingChunks`, `finalChunks` and results), `chunk.branchBehavior`, `*jump` and other `brancher` results | `std::shared_ptr`: Go keeps using them after handing them to a container, and `unique_ptr` would force reordering |
-| `chunk.statements` | `std::vector<const Statement*>`, filled by the emitter-local `statementPointers(statements)` |
+| `chunk.statements` | `std::vector<const Statement*>`, filled by the emitter-local `statementPointers(statements)`, which has no Go counterpart and sits just above its first user |
 | `conditionDestination.operatorExpression`, `leafExpressionBranch.preambleStatement` | `const T*` |
 | `leafExpressionBranch.truthyDest` | `conditionDestination` by value |
 | `switchBranch.cases`, `switchBranch.defaultCase` | `std::vector<switchCaseBranch>`, `std::optional<switchCaseBranch>` |
@@ -250,7 +253,7 @@ if (std::optional<ParseError> err = expectPeek(IDENT)) {
 }
 ```
 
-At the two call sites that return `err` itself, write `throw *err;`. Never catch an exception except in `main`, pls's handlers and tests, and the one `catch (const std::regex_error& e)` in `compileReplacements`, which rethrows it as a `std::runtime_error`. No other exception types, except what `at()` throws (see "Containers and strings").
+At the two call sites that return `err` itself, write `throw *err;`. Never catch an exception except in `main`, pls's handlers and tests, and the one `catch (const std::regex_error& e)` in `compileReplacements`, which rethrows it as a `std::runtime_error`. No other exception types, except what `at()` throws (see "Containers and strings"). That is the first of two places where a Go panic on user input becomes a thrown exception. The second is a nil `linkChunk` in `splitBooleanExpressionChunks`, which throws a `std::runtime_error`.
 
 ## Go standard library
 
@@ -258,7 +261,7 @@ At the two call sites that return `err` itself, write `throw *err;`. Never catch
 
 | Go | C++ |
 |---|---|
-| `fmt.Sprintf`, `fmt.Errorf` | `fmtSprintf(format, ...)`, a printf-style function marked `__attribute__((format(printf, 1, 2)))`. Copy Go's format string verbatim, so user-visible messages can be grepped in both codebases. Pass strings as `.c_str()`; `-Werror=format` rejects a `std::string`. Go's `%v` on an int is `%d`. For `%s` on a slice, or `%q`, build the text Go would print. A `.c_str()` argument is cut off at its first NUL byte, which Go would print. |
+| `fmt.Sprintf`, `fmt.Errorf` | `fmtSprintf(format, ...)`, a printf-style function marked `__attribute__((format(printf, 1, 2)))`. Copy Go's format string verbatim, so user-visible messages can be grepped in both codebases. Pass strings as `.c_str()`; `-Werror=format` rejects a `std::string`. Go's `%v` on an int is `%d`. For `%s` on a slice, or `%q`, build the text Go would print. The only `%q`, in `chunk.renderStatements`, is written `\"%s\"` without escaping, because its argument is a token literal and the parser never produces a statement that reaches it. A `.c_str()` argument is cut off at its first NUL byte, which Go would print. |
 | `strings.Split`, `SplitN`, `Join`, `Index`, `ReplaceAll`, `HasSuffix`, `ContainsAny`, `TrimLeft`, `TrimRight`, `TrimRightFunc` | `stringsSplit` and so on. `stringsIndex` returns -1 on a miss, like Go. |
 | `strings.Repeat(" ", n)`, `sort.Ints` | `std::string(n, ' ')`, `std::sort` |
 | `utf8.DecodeRuneInString`, `RuneCountInString`, `RuneError`, `sb.WriteRune`, `string(r)` | `utf8DecodeRuneInString(s, offset)` returning `std::tuple<char32_t, int>`, `utf8RuneCountInString`, `utf8RuneError`, `utf8AppendRune(sb, r)`, `stringFromRune(r)` |
@@ -275,6 +278,8 @@ At the two call sites that return `err` itself, write `throw *err;`. Never catch
 - `tests/main.cpp` is just `#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN` followed by `#include "doctest.h"`. That is the one `#define` outside `vendor/`. The only `#ifdef` is `_WIN32` in `main.cpp`.
 - Tests run from the repo root, and fixture paths are rewritten relative to it (`"../font_config.json"` becomes `"font_config.json"`).
 - Fixture directories are listed with `std::filesystem`, sorted by filename, as Go's `os.ReadDir` does. Only tests use it, so building poryscript never needs the extra library (`-lstdc++fs`, `-lc++fs`) that GCC 8 and libc++ 8 want for it.
+- Each test file has its own `static` copy of a helper that Go defines once per package (`readDir`, `readFixture`). A struct in a test file can't be `static`, so its name must be unique across `tests/`.
+- Go benchmarks (`BenchmarkX`) are not ported; doctest has none.
 - Go backtick inputs become raw string literals: `R"(...)"`, or `R"PORY(...)PORY"` if the text contains `)"`. Keep `tests/` checked out with LF line endings; unlike Go, a C++ raw string keeps any `\r`.
 - `if got != want { t.Fatalf(...) }` becomes `REQUIRE(got == want);`, and `t.Errorf` becomes `CHECK`. doctest prints both sides of strings, numbers, and containers of them, so drop Go's message there. Structs (also inside containers), `char32_t`, `std::optional` and smart pointers print `{?}`, and we don't overload `operator<<`, so keep Go's message with `INFO(fmtSprintf(...));`. `CHECK(a || b)` doesn't compile; write `CHECK((a || b))`. `if a != x || b != y { t.Errorf(...) }` becomes one `CHECK` per comparison.
 - Where that message belongs to one check only, attach it with `CHECK_MESSAGE(cond, message)` or `REQUIRE_MESSAGE`, because an `INFO` is also printed by every later failure in its scope. Go's `t.Fatal` with no condition left to test (after a `ParseProgram()` that should have thrown) is `FAIL(message)`, or `FAIL_CHECK(message)` where it is the last statement of a fixture or table-row helper, so that the remaining rows still run.
