@@ -43,10 +43,15 @@ session needs. Then:
   adversarial review each go to a separate Opus subagent, and the reviewer
   gets the diff, not the implementer's conclusions.
 - Development moved to a WSL clone after unit 1.1. Clone with
-  `core.autocrlf=false`. Build and test with `make check STRICT=1 SANITIZE=1`
-  and `go test ./...`.
+  `core.autocrlf=false`. Build and test with
+  `make all check STRICT=1 SANITIZE=1` and `go test ./...`. `all` is there
+  because `check` alone never compiles `src/main.cpp`.
+- Build the Go reference with `make go` (it writes `build/poryscript-go`),
+  never with a bare `go build`: that writes `./poryscript`, the same file the
+  default `make` target builds, and `make` then sees it as up to date and
+  leaves the Go binary in place.
 - Windows check, once per unit: MSYS2 UCRT64 at `D:\msys64` (g++ 14), on a
-  Windows-side checkout, with `make check STRICT=1`.
+  Windows-side checkout, with `make all check STRICT=1`.
 - Sibling repos, all on the Windows side: `poryscript-pls` and
   `poryscript-playground` next to this repo under
   `D:\Documents\GoWork\src\github.com\huderlem\`, and the VS Code extension
@@ -59,6 +64,7 @@ session needs. Then:
 
 ```
 src/        C++ sources (token.h/.cpp, lexer.h/.cpp, ...)
+            and poryscript.manifest/.rc, embedded in the Windows tool
 tests/      C++ unit tests, one file per source file
 tests/fixtures/   language-neutral golden files shared by Go and C++
 vendor/     vendored single-header dependencies
@@ -98,10 +104,10 @@ The Go packages stay where they are until unit 7.1.
 
 | Unit | Scope | Status |
 |---|---|---|
-| 2.1 | `main.cpp`: Go-`flag`-compatible argument parsing, config loading, file I/O in binary mode | todo |
+| 2.1 | `main.cpp`: Go-`flag`-compatible argument parsing, config loading, file I/O in binary mode | done |
 | 2.2 | Differential run against real project corpora; fix any divergences | todo |
 | 2.3 | Fix the parser bugs listed under "Go parser bugs to fix before 4.0.0". After 2.2, because the fixes change output and 2.2 compares against Go | todo |
-| 2.4 | Release CI for Linux, macOS, Windows; same zip names and contents | todo |
+| 2.4 | Release CI for Linux, macOS, Windows; same zip names and contents. Change the version that `-v` prints from `3.6.1` to `4.0.0` here | todo |
 
 ### Phase 3 — Refactor library (poryscript)
 
@@ -163,7 +169,36 @@ The Go packages stay where they are until unit 7.1.
   carries generated tables matching the Go version used for releases.
 - **`strconv.ParseInt` base-0 rules** (`0435` octal, `09` an error) and its
   user-visible error text.
-- **OS error text** (`open x: no such file or directory`) will not match.
+- **OS error text** (`open x: no such file or directory`) matches Go on Linux.
+  On Windows the port prints the C runtime's text where Go prints the system's
+  (`The system cannot find the file specified.`); the exit status and stdout
+  are the same. `tests/difftest.sh --ignore-error-text` exists for this.
+- **Non-ASCII command-line arguments on Windows**: `src/poryscript.manifest`
+  sets the tool's code page to UTF-8, so `-i 日本.pory`, `-s V=é` and line
+  markers match Go. Windows versions before 10 1903 ignore the manifest;
+  there, arguments arrive in the ANSI code page, a `-s` value with non-ASCII
+  characters does not match a UTF-8 script, and file names outside the code
+  page cannot be opened. Not tested on such a system.
+- **Non-ASCII text written straight to a Windows console** (not a pipe or a
+  file) shows as garbage under code page 437, where Go shows it correctly:
+  `é 日本` appears as `├⌐ µùÑµ£¼`. The bytes are the same UTF-8.
+- **Other CLI differences from Go**: the text after
+  `Failed to load command config file: ` comes from json11, not
+  `encoding/json`; an unprintable non-ASCII character in a flag error is
+  printed raw where Go writes `\u00a0`; `-o /dev/full` with empty output exits
+  0 where Go exits 1; a file-size limit kills the port with SIGXFSZ where Go
+  reports `file too large`; with SIGPIPE ignored by the parent and the reader
+  gone, Go dies from the signal and the port exits 0; `""` inside a quoted argument is split differently by
+  the Windows C runtime.
+- **Non-blocking stdin or stdout** (an `O_NONBLOCK` pipe): Go waits; the port's
+  stdio gets `EAGAIN`. On stdin it fails with
+  `read /dev/stdin: resource temporarily unavailable`. On stdout with a slow
+  reader it stops after the pipe buffer (65,536 bytes) and still exits 0,
+  which is silent truncation. Not expected from a Makefile; `-o` is unaffected.
+- **`LDFLAGS` from a parent make**: pokeemerald's Makefile sets
+  `LDFLAGS = -Map ...` for its own linker. If the user also has `LDFLAGS` in
+  the environment, make exports that value to this Makefile and the link
+  fails. pokeemerald's other tool Makefiles use `$(LDFLAGS)` the same way.
 - **UTF-8 columns count code points**, not bytes and not UTF-16 units. pls
   passes them to the editor as LSP character offsets, which are UTF-16 by
   default; that mismatch for characters outside the BMP exists today and the
@@ -353,3 +388,7 @@ None.
 | 2026-12-23 | `formattext` is ported before the parser (units renumbered: 1.6 `parse_error`, 1.7 `formattext`, 1.8 `parser`, 1.9 `emitter`), because the parser cannot be built without `LoadFontConfig`. |
 | 2026-12-23 | A `textReplacements` regex that fails to compile is a hard error (`PORYSCRIPT ERROR`, exit 1). Go warned once and kept a partial config that corrupted later text; with `std::regex` rejecting patterns Go accepted, that would have hit configs that work today. |
 | 2026-12-23 | The Go parser bugs found during the port are reproduced for now and fixed in unit 2.3, before the 4.0.0 release. |
+| 2026-12-24 | From unit 2.1 the default `make` target builds the C++ tool; `make go` builds the Go binary to `build/poryscript-go` for comparison. |
+| 2026-12-24 | Windows builds link with `-static`, so `poryscript.exe` runs outside an MSYS2 shell without MinGW DLLs. |
+| 2026-12-24 | The Windows tool embeds a UTF-8 `activeCodePage` manifest (`src/poryscript.manifest`, compiled with `windres`). Without it a non-ASCII `-s` value silently selected the wrong `poryswitch` case. Marcus first declined it, then approved it after seeing that case. |
+| 2026-12-24 | `-v` keeps printing `3.6.1` until unit 2.4, so the port stays identical to Go through the differential run. |

@@ -1,7 +1,10 @@
 #pragma once
 
 #include <cstdint>
+#include <cstdio>
 #include <functional>
+#include <map>
+#include <memory>
 #include <regex>
 #include <string>
 #include <tuple>
@@ -75,6 +78,57 @@ bool unicodeIsSpace(char32_t r);
 // The error text prints a non-ASCII character in s as it is, where Go escapes
 // the unprintable ones (U+00A0 as \u00a0).
 std::tuple<int64_t, std::string> strconvParseInt(const std::string& s);
+
+// Matches the text of the *os.PathError that Go gives for a failed op ("open",
+// "read" or "write") on path, for the current value of errno. The text comes from
+// the C library. On Linux, only a few rare errors differ from Go's. On Windows, Go
+// prints the system's own message instead.
+std::string osPathError(const std::string& op, const std::string& path);
+
+// Matches Go's ioutil.ReadAll(f), for a file that Go knows as name. f must be in
+// binary mode.
+std::tuple<std::string, std::string> ioutilReadAll(std::FILE* f, const std::string& name);
+
+// Matches Go's ioutil.ReadFile.
+std::tuple<std::string, std::string> ioutilReadFile(const std::string& filename);
+
+// Matches Go's flag.ErrHelp.
+static const std::string flagErrHelp = "flag: help requested";
+
+// Matches Go's flag.Flag.
+struct flagFlag {
+    std::string Usage;
+    std::string typeName;  // empty for a boolean flag
+    std::string DefValue;  // as the usage prints it, so empty for a zero value
+    std::function<std::string(const std::string&)> Set;
+};
+
+// Matches Go's flag.FlagSet. Usage and Parse return the text that Go prints to
+// stderr, and never exit. A back-quoted name or a newline in a flag's usage has no
+// special meaning.
+struct flagFlagSet {
+    std::string name;
+    std::map<std::string, flagFlag> formal;
+
+    explicit flagFlagSet(const std::string& name);
+
+    std::shared_ptr<bool> Bool(const std::string& name, bool value, const std::string& usage);
+
+    // A value that doesn't fit in an int, but would in Go's, becomes the nearest int.
+    std::shared_ptr<int> Int(const std::string& name, int value, const std::string& usage);
+
+    std::shared_ptr<std::string> String(const std::string& name, const std::string& value, const std::string& usage);
+
+    // fn returns an error, or an empty string.
+    void Func(const std::string& name, const std::string& usage, const std::function<std::string(const std::string&)>& fn);
+
+    std::string Usage() const;
+
+    // Returns an error, without the usage that Go prints after it, or an empty
+    // string. The error is flagErrHelp for -help. The error text prints a value like
+    // strconvParseInt does.
+    std::string Parse(const std::vector<std::string>& arguments);
+};
 
 // The regexp functions match Go's, given what std::regex matches: re is an
 // ECMAScript pattern that is matched byte by byte, where Go's is RE2 syntax

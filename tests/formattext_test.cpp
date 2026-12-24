@@ -389,7 +389,7 @@ TEST_CASE("LoadFontConfigErrors")
     FontConfig fc;
     std::string err;
     std::tie(fc, err) = LoadFontConfig("missing_font_config.json");
-    CHECK(err == "open missing_font_config.json: unable to open file");
+    CHECK(err == "open missing_font_config.json: no such file or directory");
     std::tie(fc, err) = LoadFontConfig("README.md");
     CHECK(err != "");
     CHECK(fc.Fonts.size() == 0);

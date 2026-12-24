@@ -1,10 +1,7 @@
 #include "formattext.h"
 
-#include <fstream>
-#include <ios>
 #include <map>
 #include <regex>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <tuple>
@@ -89,15 +86,12 @@ static std::tuple<Fonts, std::string> FontsFromJson(const json11::Json& json)
 std::tuple<FontConfig, std::string> LoadFontConfig(const std::string& filepath)
 {
     FontConfig config;
-    std::ifstream file(filepath, std::ios::binary);
-    if (!file.is_open()) {
-        return {config, fmtSprintf("open %s: unable to open file", filepath.c_str())};
+    auto [bytes, err] = ioutilReadFile(filepath);
+    if (!err.empty()) {
+        return {config, err};
     }
-    std::ostringstream bytes;
-    bytes << file.rdbuf();
 
-    std::string err;
-    json11::Json json = json11::Json::parse(bytes.str(), err);
+    json11::Json json = json11::Json::parse(bytes, err);
     if (!err.empty()) {
         return {config, err};
     }

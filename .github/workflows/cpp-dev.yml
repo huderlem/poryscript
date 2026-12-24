@@ -36,7 +36,7 @@ jobs:
       uses: actions/checkout@v7
 
     - name: Test
-      run: make check ${{ matrix.args }}
+      run: make all check ${{ matrix.args }}
 
   test-windows:
     name: Windows MinGW g++
@@ -55,4 +55,4 @@ jobs:
         install: make mingw-w64-ucrt-x86_64-gcc
 
     - name: Test
-      run: make check CXX=g++ STRICT=1
+      run: make all check CXX=g++ STRICT=1

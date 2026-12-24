@@ -1,12 +1,15 @@
 #include "goutil.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
 #include <cstdarg>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <regex>
 #include <string>
 #include <tuple>
@@ -27,6 +30,8 @@ static int lower(int c);
 static bool underscoreOK(const std::string& s);
 static std::string parseIntError(const std::string& s, const std::string& err);
 static std::string quote(const std::string& s);
+static std::string setBool(bool& b, const std::string& s);
+static std::string setInt(int& i, const std::string& s);
 static std::tuple<int, int, bool> extract(const std::string& str, int start);
 static bool equalFoldASCII(const std::string& s, const std::string& t);
 static int lowerASCII(int c);
@@ -535,6 +540,197 @@ static std::string quote(const std::string& s)
     }
     sb += "\"";
     return sb;
+}
+
+std::string osPathError(const std::string& op, const std::string& path)
+{
+    std::string err = std::strerror(errno);
+    // Go's own list of these messages is made from strerror's, with this change.
+    if (err.size() > 1 && 'A' <= err[0] && err[0] <= 'Z' && 'a' <= err[1] && err[1] <= 'z') {
+        err[0] = char(lowerASCII(err[0]));
+    }
+    return op + " " + path + ": " + err;
+}
+
+std::tuple<std::string, std::string> ioutilReadAll(std::FILE* f, const std::string& name)
+{
+    std::string sb;
+    char buf[4096];
+    while (true) {
+        int n = int(std::fread(buf, 1, sizeof(buf), f));
+        if (n == 0) {
+            break;
+        }
+        sb.append(buf, n);
+    }
+    if (std::ferror(f) != 0) {
+        return {sb, osPathError("read", name)};
+    }
+    return {sb, ""};
+}
+
+std::tuple<std::string, std::string> ioutilReadFile(const std::string& filename)
+{
+    std::FILE* f = std::fopen(filename.c_str(), "rb");
+    if (f == nullptr) {
+        return {"", osPathError("open", filename)};
+    }
+    auto [bytes, err] = ioutilReadAll(f, filename);
+    std::fclose(f);
+    return {bytes, err};
+}
+
+flagFlagSet::flagFlagSet(const std::string& name)
+    : name(name)
+{
+}
+
+std::shared_ptr<bool> flagFlagSet::Bool(const std::string& name, bool value, const std::string& usage)
+{
+    auto p = std::make_shared<bool>(value);
+    flagFlag& flag = formal[name];
+    flag.Usage = usage;
+    flag.DefValue = value ? "true" : "";
+    flag.Set = [p](const std::string& s) { return setBool(*p, s); };
+    return p;
+}
+
+static std::string setBool(bool& b, const std::string& s)
+{
+    if (s == "1" || s == "t" || s == "T" || s == "true" || s == "TRUE" || s == "True") {
+        b = true;
+    } else if (s == "0" || s == "f" || s == "F" || s == "false" || s == "FALSE" || s == "False") {
+        b = false;
+    } else {
+        b = false;
+        return "parse error";
+    }
+    return "";
+}
+
+std::shared_ptr<int> flagFlagSet::Int(const std::string& name, int value, const std::string& usage)
+{
+    auto p = std::make_shared<int>(value);
+    flagFlag& flag = formal[name];
+    flag.Usage = usage;
+    flag.typeName = "int";
+    flag.DefValue = value != 0 ? fmtSprintf("%d", value) : "";
+    flag.Set = [p](const std::string& s) { return setInt(*p, s); };
+    return p;
+}
+
+static std::string setInt(int& i, const std::string& s)
+{
+    auto [v, err] = strconvParseInt(s);
+    i = int(std::clamp<int64_t>(v, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
+    if (!err.empty()) {
+        return stringsHasSuffix(err, errRange) ? errRange : "parse error";
+    }
+    return "";
+}
+
+std::shared_ptr<std::string> flagFlagSet::String(const std::string& name, const std::string& value, const std::string& usage)
+{
+    auto p = std::make_shared<std::string>(value);
+    flagFlag& flag = formal[name];
+    flag.Usage = usage;
+    flag.typeName = "string";
+    flag.DefValue = !value.empty() ? quote(value) : "";
+    flag.Set = [p](const std::string& s) {
+        *p = s;
+        return "";
+    };
+    return p;
+}
+
+void flagFlagSet::Func(const std::string& name, const std::string& usage, const std::function<std::string(const std::string&)>& fn)
+{
+    flagFlag& flag = formal[name];
+    flag.Usage = usage;
+    flag.typeName = "value";
+    flag.Set = fn;
+}
+
+std::string flagFlagSet::Usage() const
+{
+    std::string sb = "Usage of " + name + ":\n";
+    for (const auto& [flagName, flag] : formal) {
+        std::string b = "  -" + flagName;
+        if (!flag.typeName.empty()) {
+            b += " " + flag.typeName;
+        }
+        // Boolean flags of one ASCII letter are so common we
+        // treat them specially, putting their usage on the same line.
+        if (b.size() <= 4) {
+            b += "\t";
+        } else {
+            // Four spaces before the tab triggers good alignment
+            // for both 4- and 8-space tab stops.
+            b += "\n    \t";
+        }
+        b += flag.Usage;
+        if (!flag.DefValue.empty()) {
+            b += " (default " + flag.DefValue + ")";
+        }
+        sb += b + "\n";
+    }
+    return sb;
+}
+
+std::string flagFlagSet::Parse(const std::vector<std::string>& arguments)
+{
+    int i = 0;
+    while (i < int(arguments.size())) {
+        std::string s = arguments[i];
+        if (s.size() < 2 || s[0] != '-' || s == "--") {
+            break;
+        }
+        std::string name = s.substr(s[1] == '-' ? 2 : 1);
+        if (name[0] == '-' || name[0] == '=') {
+            return "bad flag syntax: " + s;
+        }
+
+        // it's a flag. does it have an argument?
+        i++;
+        std::string value;
+        int equals = stringsIndex(name, "=");
+        bool hasValue = equals != -1;
+        if (hasValue) {
+            value = name.substr(equals + 1);
+            name = name.substr(0, equals);
+        }
+        auto it = formal.find(name);
+        if (it == formal.end()) {
+            if (name == "help" || name == "h") {  // special case for nice help message.
+                return flagErrHelp;
+            }
+            return "flag provided but not defined: -" + name;
+        }
+        const flagFlag& flag = it->second;
+
+        if (flag.typeName.empty()) {  // special case: doesn't need an arg
+            std::string err = flag.Set(hasValue ? value : "true");
+            if (!err.empty()) {
+                return "invalid boolean value " + quote(value) + " for -" + name + ": " + err;
+            }
+        } else {
+            // It must have a value, which might be the next argument.
+            if (!hasValue && i < int(arguments.size())) {
+                // value is the next arg
+                hasValue = true;
+                value = arguments[i];
+                i++;
+            }
+            if (!hasValue) {
+                return "flag needs an argument: -" + name;
+            }
+            std::string err = flag.Set(value);
+            if (!err.empty()) {
+                return "invalid value " + quote(value) + " for flag -" + name + ": " + err;
+            }
+        }
+    }
+    return "";
 }
 
 std::vector<std::vector<int>> regexpFindAllStringSubmatchIndex(const std::regex& re, const std::string& s)

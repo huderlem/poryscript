@@ -2,31 +2,24 @@
 # The enforced contract is to provide a default target to compile the tool and a
 # "clean" target to sweep everything up
 
-.PHONY: all check clean
+.PHONY: all go check clean FORCE
 
-TARGET := poryscript
+EXE :=
+MANIFEST_OBJECT :=
 ifeq ($(OS),Windows_NT)
-    TARGET := $(TARGET).exe
+    EXE := .exe
+    # The tool must run outside an MSYS2 shell, without MinGW's DLLs
+    LDFLAGS += -static
+    # The manifest makes arguments and file names UTF-8, as they are everywhere else
+    MANIFEST_OBJECT = $(OBJ_DIR)/src/poryscript.o
+    WINDRES ?= windres
 endif
+TARGET := poryscript$(EXE)
 
-# Add any new packages to this variable to pick up underlying source files
-PACKAGES := ast emitter lexer parser
-GOFILES  := main.go $(foreach package,$(PACKAGES),$(wildcard $(package)/*.go))
-SOURCES  := $(filter-out %_test.go,$(GOFILES))
-
-$(TARGET): $(SOURCES)
-	go build -o $@
-
-all: $(TARGET)
-
-clean:
-	rm -rf build
-	go clean
-	rm -f $(TARGET)
-
-# The C++ port. "make check" builds and runs its unit tests. Add STRICT=1 to turn
-# warnings into errors, and SANITIZE=1 to catch memory errors and undefined
-# behavior (not available with MinGW). See STYLE.md for why each flag is here.
+# "make check" builds and runs the unit tests. Add STRICT=1 to turn warnings into
+# errors, and SANITIZE=1 to catch memory errors and undefined behavior (not
+# available with MinGW). Both also work without "check", to build the tool that
+# way. See STYLE.md for why each flag is here.
 CXX      ?= g++
 CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter -Werror=format
 
@@ -43,13 +36,28 @@ ifeq ($(SANITIZE),1)
     CXXFLAGS += -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer
 endif
 
+SOURCES := $(wildcard src/*.cpp) vendor/json11.cpp
+OBJECTS := $(SOURCES:%.cpp=$(OBJ_DIR)/%.o)
+
 # src/main.cpp is left out because the test runner has its own main()
-TEST_SOURCES := $(filter-out src/main.cpp,$(wildcard src/*.cpp)) $(wildcard tests/*.cpp) vendor/json11.cpp
+TEST_SOURCES := $(filter-out src/main.cpp,$(SOURCES)) $(wildcard tests/*.cpp)
 TEST_OBJECTS := $(TEST_SOURCES:%.cpp=$(OBJ_DIR)/%.o)
-TEST_RUNNER  := $(OBJ_DIR)/run_tests
-ifeq ($(OS),Windows_NT)
-    TEST_RUNNER := $(TEST_RUNNER).exe
-endif
+TEST_RUNNER  := $(OBJ_DIR)/run_tests$(EXE)
+
+$(TARGET): $(OBJECTS) $(MANIFEST_OBJECT) build/config
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJECTS) $(MANIFEST_OBJECT) $(LDFLAGS)
+
+all: $(TARGET)
+
+# Every configuration builds the same $(TARGET), so this file changes, and
+# $(TARGET) is linked again, only when the configuration does.
+build/config: FORCE
+	@mkdir -p $(@D)
+	@[ "`cat $@ 2>/dev/null`" = "$(OBJ_DIR)" ] || echo $(OBJ_DIR) > $@
+
+# The Go version, to compare the C++ one with
+go:
+	go build -o build/poryscript-go$(EXE)
 
 check: $(TEST_RUNNER)
 	./$(TEST_RUNNER)
@@ -57,8 +65,12 @@ check: $(TEST_RUNNER)
 $(TEST_RUNNER): $(TEST_OBJECTS)
 	$(CXX) $(CXXFLAGS) -o $@ $^ $(LDFLAGS)
 
+clean:
+	rm -rf build
+	rm -f $(TARGET)
+
 # -MMD skips headers found through -isystem, so the vendored ones are listed here
-$(TEST_OBJECTS): Makefile $(wildcard vendor/*.h vendor/*.hpp)
+$(OBJECTS) $(TEST_OBJECTS): Makefile $(wildcard vendor/*.h vendor/*.hpp)
 
 # Vendored code is built with warnings off (-w). json11.cpp uses uint8_t
 # without including <cstdint>, which GCC 15 and later reject.
@@ -71,4 +83,9 @@ $(OBJ_DIR)/%.o: %.cpp
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -MMD -MP -Isrc -isystem vendor -c -o $@ $<
 
--include $(TEST_OBJECTS:.o=.d)
+# Only used on Windows
+$(OBJ_DIR)/src/poryscript.o: src/poryscript.rc src/poryscript.manifest Makefile
+	@mkdir -p $(@D)
+	$(WINDRES) $< $@
+
+-include $(OBJECTS:.o=.d) $(TEST_OBJECTS:.o=.d)

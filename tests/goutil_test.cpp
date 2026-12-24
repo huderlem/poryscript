@@ -1,5 +1,7 @@
+#include <cerrno>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <regex>
 #include <string>
 #include <tuple>
@@ -684,6 +686,197 @@ TEST_CASE("strconvParseInt")
         CHECK(num == tt.want);
         CHECK(err == tt.wantErr);
     }
+}
+
+TEST_CASE("osPathError")
+{
+    struct test {
+        int err = 0;
+        std::string want;
+    };
+    std::vector<test> tests = {
+        {ENOENT, "open x.pory: no such file or directory"},
+        {EACCES, "open x.pory: permission denied"},
+        {EISDIR, "open x.pory: is a directory"},
+        {ENOTDIR, "open x.pory: not a directory"},
+        {EINVAL, "open x.pory: invalid argument"},
+        {ENOSPC, "open x.pory: no space left on device"},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.want);
+        errno = tt.err;
+        CHECK(osPathError("open", "x.pory") == tt.want);
+    }
+}
+
+// On Windows, Go's own error text is different.
+TEST_CASE("ioutilReadFile and ioutilReadAll")
+{
+    auto [bytes, err] = ioutilReadFile("tests/main.cpp");
+    CHECK(bytes == "#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN\n#include \"doctest.h\"\n");
+    CHECK(err == "");
+    std::tie(bytes, err) = ioutilReadFile("tests/missing.txt");
+    CHECK(bytes == "");
+    CHECK(err == "open tests/missing.txt: no such file or directory");
+    std::tie(bytes, err) = ioutilReadFile("tests");
+    CHECK(bytes == "");
+#ifndef _WIN32
+    CHECK(err == "read tests: is a directory");
+#else
+    CHECK(err != "");
+#endif
+}
+
+TEST_CASE("flagFlagSet Parse")
+{
+    struct test {
+        std::vector<std::string> arguments;
+        bool wantB = false;
+        bool wantOn = false;
+        int wantN = 0;
+        std::string wantText;
+        std::string wantMany;
+        std::string wantErr;
+    };
+    // In Go, -n keeps a value that needs 64 bits.
+    std::vector<test> tests = {
+        {{}, false, true, 3, "say \"hi\"", "", ""},
+        {{"-"}, false, true, 3, "say \"hi\"", "", ""},
+        {{"--"}, false, true, 3, "say \"hi\"", "", ""},
+        {{"x", "-b"}, false, true, 3, "say \"hi\"", "", ""},
+        {{"-b"}, true, true, 3, "say \"hi\"", "", ""},
+        {{"--b"}, true, true, 3, "say \"hi\"", "", ""},
+        {{"-b", "x", "-n", "1"}, true, true, 3, "say \"hi\"", "", ""},
+        {{"-b", "--", "-n", "1"}, true, true, 3, "say \"hi\"", "", ""},
+        {{"-b", "-", "-n", "1"}, true, true, 3, "say \"hi\"", "", ""},
+        {{""}, false, true, 3, "say \"hi\"", "", ""},
+        {{"-on=false"}, false, false, 3, "say \"hi\"", "", ""},
+        {{"-on=0"}, false, false, 3, "say \"hi\"", "", ""},
+        {{"-on=f"}, false, false, 3, "say \"hi\"", "", ""},
+        {{"-on=F"}, false, false, 3, "say \"hi\"", "", ""},
+        {{"-on=FALSE"}, false, false, 3, "say \"hi\"", "", ""},
+        {{"-on=False"}, false, false, 3, "say \"hi\"", "", ""},
+        {{"-b=1"}, true, true, 3, "say \"hi\"", "", ""},
+        {{"-b=t"}, true, true, 3, "say \"hi\"", "", ""},
+        {{"-b=T"}, true, true, 3, "say \"hi\"", "", ""},
+        {{"-b=TRUE"}, true, true, 3, "say \"hi\"", "", ""},
+        {{"-b=True"}, true, true, 3, "say \"hi\"", "", ""},
+        {{"-b=true"}, true, true, 3, "say \"hi\"", "", ""},
+        {{"-on", "false", "-b"}, false, true, 3, "say \"hi\"", "", ""},
+        {{"-on=false", "-on"}, false, true, 3, "say \"hi\"", "", ""},
+        {{"-b="}, false, true, 3, "say \"hi\"", "", "invalid boolean value \"\" for -b: parse error"},
+        {{"-b=yes"}, false, true, 3, "say \"hi\"", "", "invalid boolean value \"yes\" for -b: parse error"},
+        {{"-b=tRUE"}, false, true, 3, "say \"hi\"", "", "invalid boolean value \"tRUE\" for -b: parse error"},
+        {{"-b=a\"b\\\x01\xff"}, false, true, 3, "say \"hi\"", "", "invalid boolean value \"a\\\"b\\\\\\x01\\xff\" for -b: parse error"},
+        {{"-n", "5"}, false, true, 5, "say \"hi\"", "", ""},
+        {{"-n=5"}, false, true, 5, "say \"hi\"", "", ""},
+        {{"--n=-0x10"}, false, true, -16, "say \"hi\"", "", ""},
+        {{"-n", "-5"}, false, true, -5, "say \"hi\"", "", ""},
+        {{"-n=0b101"}, false, true, 5, "say \"hi\"", "", ""},
+        {{"-n=0o17"}, false, true, 15, "say \"hi\"", "", ""},
+        {{"-n=017"}, false, true, 15, "say \"hi\"", "", ""},
+        {{"-n=1_000"}, false, true, 1000, "say \"hi\"", "", ""},
+        {{"-n=+7"}, false, true, 7, "say \"hi\"", "", ""},
+        {{"-n=2147483647"}, false, true, 2147483647, "say \"hi\"", "", ""},
+        {{"-n=2147483648"}, false, true, 2147483647, "say \"hi\"", "", ""},
+        {{"-n=-9223372036854775808"}, false, true, std::numeric_limits<int>::min(), "say \"hi\"", "", ""},
+        {{"-n=9223372036854775808"}, false, true, 2147483647, "say \"hi\"", "", "invalid value \"9223372036854775808\" for flag -n: value out of range"},
+        {{"-n=-99999999999999999999"}, false, true, std::numeric_limits<int>::min(), "say \"hi\"", "", "invalid value \"-99999999999999999999\" for flag -n: value out of range"},
+        {{"-n="}, false, true, 0, "say \"hi\"", "", "invalid value \"\" for flag -n: parse error"},
+        {{"-n", ""}, false, true, 0, "say \"hi\"", "", "invalid value \"\" for flag -n: parse error"},
+        {{"-n=abc"}, false, true, 0, "say \"hi\"", "", "invalid value \"abc\" for flag -n: parse error"},
+        {{"-n=09"}, false, true, 0, "say \"hi\"", "", "invalid value \"09\" for flag -n: parse error"},
+        {{"-n= 1"}, false, true, 0, "say \"hi\"", "", "invalid value \" 1\" for flag -n: parse error"},
+        {{"-n=1.5"}, false, true, 0, "say \"hi\"", "", "invalid value \"1.5\" for flag -n: parse error"},
+        {{"-n=1__0"}, false, true, 0, "say \"hi\"", "", "invalid value \"1__0\" for flag -n: parse error"},
+        {{"-n"}, false, true, 3, "say \"hi\"", "", "flag needs an argument: -n"},
+        {{"-b", "-n"}, true, true, 3, "say \"hi\"", "", "flag needs an argument: -n"},
+        {{"-n=5", "-n=6"}, false, true, 6, "say \"hi\"", "", ""},
+        {{"-n=5", "-n=x"}, false, true, 0, "say \"hi\"", "", "invalid value \"x\" for flag -n: parse error"},
+        {{"-text="}, false, true, 3, "", "", ""},
+        {{"-text", ""}, false, true, 3, "", "", ""},
+        {{"-text", "-b"}, false, true, 3, "-b", "", ""},
+        {{"-text", "--"}, false, true, 3, "--", "", ""},
+        {{"-text=a=b"}, false, true, 3, "a=b", "", ""},
+        {{"-text==a"}, false, true, 3, "=a", "", ""},
+        {{"-text"}, false, true, 3, "say \"hi\"", "", "flag needs an argument: -text"},
+        {{"-m", "a", "-m=b"}, false, true, 3, "say \"hi\"", "a;b;", ""},
+        {{"-m=bad"}, false, true, 3, "say \"hi\"", "", "invalid value \"bad\" for flag -m: bad value"},
+        {{"-m"}, false, true, 3, "say \"hi\"", "", "flag needs an argument: -m"},
+        {{"-=x"}, false, true, 3, "say \"hi\"", "", "bad flag syntax: -=x"},
+        {{"---b"}, false, true, 3, "say \"hi\"", "", "bad flag syntax: ---b"},
+        {{"--=x"}, false, true, 3, "say \"hi\"", "", "bad flag syntax: --=x"},
+        {{"---"}, false, true, 3, "say \"hi\"", "", "bad flag syntax: ---"},
+        {{"-z"}, false, true, 3, "say \"hi\"", "", "flag provided but not defined: -z"},
+        {{"--z=1"}, false, true, 3, "say \"hi\"", "", "flag provided but not defined: -z"},
+        {{"-B"}, false, true, 3, "say \"hi\"", "", "flag provided but not defined: -B"},
+        {{"-bb"}, false, true, 3, "say \"hi\"", "", "flag provided but not defined: -bb"},
+        {{"-b n"}, false, true, 3, "say \"hi\"", "", "flag provided but not defined: -b n"},
+        {{"-help"}, false, true, 3, "say \"hi\"", "", "flag: help requested"},
+        {{"--help"}, false, true, 3, "say \"hi\"", "", "flag: help requested"},
+        {{"-help=x"}, false, true, 3, "say \"hi\"", "", "flag: help requested"},
+        {{"-h"}, false, true, 3, "say \"hi\"", "", "flag: help requested"},
+        {{"-h=1"}, false, true, 3, "say \"hi\"", "", "flag: help requested"},
+        {{"-b", "--help", "-z"}, true, true, 3, "say \"hi\"", "", "flag: help requested"},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.arguments);
+        flagFlagSet flag("prog");
+        std::shared_ptr<bool> b = flag.Bool("b", false, "a bool");
+        std::shared_ptr<bool> on = flag.Bool("on", true, "on by default");
+        std::shared_ptr<int> n = flag.Int("n", 3, "a number");
+        std::shared_ptr<std::string> text = flag.String("text", "say \"hi\"", "some text");
+        std::string many;
+        flag.Func("m", "many", [&](const std::string& value) {
+            if (value == "bad") {
+                return "bad value";
+            }
+            many += value + ";";
+            return "";
+        });
+        CHECK(flag.Parse(tt.arguments) == tt.wantErr);
+        CHECK(*b == tt.wantB);
+        CHECK(*on == tt.wantOn);
+        CHECK(*n == tt.wantN);
+        CHECK(*text == tt.wantText);
+        CHECK(many == tt.wantMany);
+    }
+}
+
+TEST_CASE("flagFlagSet Usage")
+{
+    flagFlagSet flag("prog");
+    flag.String("text", "say \"hi\"", "some text");
+    flag.String("e", "", "empty text");
+    flag.Bool("b", false, "a bool");
+    flag.Bool("on", true, "on by default");
+    flag.Bool("t", true, "true by default");
+    flag.Bool("off", false, "off by default");
+    flag.Int("n", 3, "a number");
+    flag.Int("zero", 0, "zero");
+    flag.Int("neg", -1, "negative");
+    flag.Func("m", "many", [](const std::string& value) { return ""; });
+    std::string want =
+        "Usage of prog:\n"
+        "  -b\ta bool\n"
+        "  -e string\n"
+        "    \tempty text\n"
+        "  -m value\n"
+        "    \tmany\n"
+        "  -n int\n"
+        "    \ta number (default 3)\n"
+        "  -neg int\n"
+        "    \tnegative (default -1)\n"
+        "  -off\n"
+        "    \toff by default\n"
+        "  -on\n"
+        "    \ton by default (default true)\n"
+        "  -t\ttrue by default (default true)\n"
+        "  -text string\n"
+        "    \tsome text (default \"say \\\"hi\\\"\")\n"
+        "  -zero int\n"
+        "    \tzero\n";
+    CHECK(flag.Usage() == want);
 }
 
 // libc++ also matches ^ at the end of the previous match, and misses $ and \b in
