@@ -21,10 +21,10 @@ This is how the C++ port of Poryscript is written. The port should read like the
 
 - Each Go file becomes one header and one source in `src/`, with the same base name: `token`, `lexer`, `ast`, `parse_error`, `parser`, `formattext`, `emitter`, `chunk`, `branch`, `refactor`, `main` (no header). Go standard-library helpers live in `src/goutil.h`/`.cpp`, and the Unicode tables they use in `src/unicode_tables.h`/`.cpp`.
 - A header holds struct definitions, function declarations and constants. Every function body goes in the `.cpp`, even one-liners like `TokenLiteral()`. The only exception is `virtual ~Statement() = default;` and the other `= default` virtual destructors.
-- Header structs follow Go's order, except that a type used by value, or as a smart pointer's or container's element, moves up above its first user (`BlockStatement` and `Identifier` above `ScriptStatement`). Types that move above the same user keep Go's order among themselves.
+- Header structs follow Go's order, except that a type used by value, or as a smart pointer's or container's element, moves up above its first user (`BlockStatement` and `Identifier` above `ScriptStatement`). So does a `using` alias for a function type that a declaration in the header uses; if the alias needs a type defined below it, forward-declare that type just above it (`struct Parser;` above `poryswitchListValueParser`). Types that move above the same user keep Go's order among themselves.
 - Definitions in a `.cpp` follow the Go file's order, so diffs line up. After the includes, each `.cpp` declares all of its `static` functions, in definition order.
 - An unexported (camelCase) Go function is `static` in its `.cpp`. If another file or a test calls it, it is declared instead at the bottom of the header, under `// Internal to the <package> package.`
-- Use `#pragma once`. Include what you use; use a forward declaration only to break a header cycle.
+- Use `#pragma once`. Include what you use; use a forward declaration only to break a header cycle, or for a function-type alias as above.
 - Include order, each group alphabetical and separated by a blank line: the file's own header; C++ standard headers (`<map>`); vendored headers (`"json11.hpp"`); project headers (`"lexer.h"`).
 - Everything is inside `namespace poryscript {` ... `}  // namespace poryscript`, not indented. Never write `using namespace`; always write `std::`.
 
@@ -72,7 +72,7 @@ this->returnID = newChunk->id;
   - Built straight into a field or a fresh local: assign the fields in place, one per line, in Go's order.
   - Passed to `append`, a call or `return`: first build it in a local named `new` plus the type name (`newSourceLinePosition`, `newWarning`), then pass that. If the name is taken in that scope, wrap the build in its own `{ }` block.
 - An embedded Go field becomes an ordinary field named after its type, which is how Go code refers to it: `poryscript::ComparisonValueType ComparisonValueType = NormalComparison;`.
-- Constructors set fields in a member-initialiser list, in declaration order (`-Wreorder` checks this), never by assignment in the body. Statements Go runs after its composite literal go in the body:
+- Constructors set fields in a member-initialiser list, in declaration order (`-Wreorder` checks this), never by assignment in the body. Leave out the fields Go sets to an empty slice, map or struct, because that is their default. A by-value parameter the object keeps is moved in (`l(std::move(l))`). Statements Go runs after its composite literal go in the body:
 
 ```go
 l := &Lexer{input: input, lineNumber: 1}
@@ -114,6 +114,8 @@ for (int i = 0; i < int(line.size()); i += size) {
 | struct map key (`textKey`) | a `std::pair` alias, commented with the field names | Keys need `operator<`, and we don't overload operators. |
 | `v, ok := m[k]` | `if (auto it = m.find(k); it != m.end())` | For existence only, use `m.count(k) > 0`. A key known to be present is read with `m.at(k)`. |
 | `m[k]` as a read | `m[k]`, but only where an inserted zero can't be observed | Allowed only when the map is never iterated, sized or membership-tested (`caseValues`, `jumpChunks`, `inlineTextCounts`). Read `FontConfig.Fonts` with `find` and an explicit zero fallback; an inserted entry would suppress the "unknown fontID" error. Where `parser.go` reads `p.fonts.Fonts[fontID].X`, copy the font into a local once per function, after `fontID` is final, and read the fields from it: `Fonts font;`, then `if (auto it = fonts->Fonts.find(fontID); it != fonts->Fonts.end()) { font = it->second; }`, then `maxWidth = font.MaxLineLength;`. |
+| `v, ok := m[k]`, then `if !ok { v, ok = m["_"]; if !ok && ... }` | `auto it = m.find(k); if (it == m.end()) { it = m.find("_"); ... }` | Then, `if (it != m.end()) { v = it->second; }` into a `v` that starts out zero. For a map of move-only values, that is `std::move(it->second)`. If one function does this twice, the iterators are named after their value (`statementsIt`, `impDataIt`). |
+| `xs[i]`, where `i` comes from user input that Go doesn't check | `xs.at(i)` | Go panics when `i` is out of range; `[]` would be undefined behavior. The only one is `var_name_arg_position`, which can be negative. |
 | `strings.Builder` | `std::string sb;` with `sb += ...` | `Len()` is `size()`, `Reset()` is `clear()`, `String()` is `sb`. A `*strings.Builder` parameter is `std::string& sb`. |
 | `s[a:b]` on a string | `s.substr(a, b - a)` | `substr` takes a length, not an end. |
 | `len(s) > 0` | `!s.empty()` | |
@@ -195,7 +197,7 @@ A test-only assertion, `_, ok := stmt.(*ast.TextStatement)`, becomes `dynamic_ca
   - If all the left-hand names are new, unpack with a structured binding.
   - If any already exists, declare the new ones first (initialised), then `std::tie` all of them. Go's `_` becomes `std::ignore`.
   - Never use `std::get<N>`.
-- Go named results become locals, declared and initialised at the top and returned explicitly.
+- Go named results become locals, declared and initialised at the top and returned explicitly. If Go never assigns to them (`literalSourcePosition`), leave them out.
 - Go closures become lambdas capturing `[&]`; none of them outlive their scope. A `func(...)` parameter or type is a `std::function`, behind a `using` alias if Go names the type (`poryswitchListValueParser`).
 - Package-level `var` tables are `static const` in the `.cpp`. Never construct a `std::regex` at namespace scope: a throw there calls `std::terminate` before `main`.
 
@@ -248,7 +250,7 @@ if (std::optional<ParseError> err = expectPeek(IDENT)) {
 }
 ```
 
-At the two call sites that return `err` itself, write `throw *err;`. Never catch an exception except in `main`, pls's handlers and tests, and the one `catch (const std::regex_error& e)` in `compileReplacements`, which rethrows it as a `std::runtime_error`. No other exception types.
+At the two call sites that return `err` itself, write `throw *err;`. Never catch an exception except in `main`, pls's handlers and tests, and the one `catch (const std::regex_error& e)` in `compileReplacements`, which rethrows it as a `std::runtime_error`. No other exception types, except what `at()` throws (see "Containers and strings").
 
 ## Go standard library
 
@@ -269,11 +271,16 @@ At the two call sites that return `err` itself, write `throw *err;`. Never catch
 
 ## Tests
 
-- One `tests/<name>_test.cpp` per Go test file, using doctest, plus tests for code with no Go counterpart (`json11_test.cpp`, `goutil_test.cpp`). `make check` builds and runs them all. Each Go `TestX` becomes `TEST_CASE("TestX")`, with the same name and order. A case with no Go counterpart goes after the ported ones, and its name has no `Test` prefix (`InvalidUtf8`). In `goutil_test.cpp`, cases are named after the function they test. Test bodies are inside `namespace poryscript`.
+- One `tests/<name>_test.cpp` per Go test file, using doctest, plus tests for code with no Go counterpart (`json11_test.cpp`, `goutil_test.cpp`). `make check` builds and runs them all. Each Go `TestX` becomes `TEST_CASE("TestX")`, with the same name and order. A case with no Go counterpart goes after the ported ones, and its name has no `Test` prefix (`InvalidUtf8`). In `goutil_test.cpp`, cases are named after the function they test. Test bodies are inside `namespace poryscript`. A row struct that a helper's declaration needs (`commandArgs`, `labelTest`) sits at the top of the file, above the `static` declarations.
 - `tests/main.cpp` is just `#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN` followed by `#include "doctest.h"`. That is the one `#define` outside `vendor/`. The only `#ifdef` is `_WIN32` in `main.cpp`.
 - Tests run from the repo root, and fixture paths are rewritten relative to it (`"../font_config.json"` becomes `"font_config.json"`).
+- Fixture directories are listed with `std::filesystem`, sorted by filename, as Go's `os.ReadDir` does. Only tests use it, so building poryscript never needs the extra library (`-lstdc++fs`, `-lc++fs`) that GCC 8 and libc++ 8 want for it.
 - Go backtick inputs become raw string literals: `R"(...)"`, or `R"PORY(...)PORY"` if the text contains `)"`. Keep `tests/` checked out with LF line endings; unlike Go, a C++ raw string keeps any `\r`.
 - `if got != want { t.Fatalf(...) }` becomes `REQUIRE(got == want);`, and `t.Errorf` becomes `CHECK`. doctest prints both sides of strings, numbers, and containers of them, so drop Go's message there. Structs (also inside containers), `char32_t`, `std::optional` and smart pointers print `{?}`, and we don't overload `operator<<`, so keep Go's message with `INFO(fmtSprintf(...));`. `CHECK(a || b)` doesn't compile; write `CHECK((a || b))`. `if a != x || b != y { t.Errorf(...) }` becomes one `CHECK` per comparison.
+- Where that message belongs to one check only, attach it with `CHECK_MESSAGE(cond, message)` or `REQUIRE_MESSAGE`, because an `INFO` is also printed by every later failure in its scope. Go's `t.Fatal` with no condition left to test (after a `ParseProgram()` that should have thrown) is `FAIL(message)`, or `FAIL_CHECK(message)` where it is the last statement of a fixture or table-row helper, so that the remaining rows still run.
+- A Go helper that returns `false` after `t.Errorf` writes the condition twice, because `CHECK` returns nothing: `CHECK(a == b);`, then `if (a != b) { return false; }`.
+- An unchecked type assertion, `x.(*ast.IfStatement)`, panics in Go, so in tests it becomes a local and `REQUIRE(ifStmt != nullptr);`. If the result goes straight to a helper, pass the `dynamic_cast` and let the helper start with the `REQUIRE`. For the same reason, a nil check with `t.Errorf` whose pointer is dereferenced right after is a `REQUIRE`.
+- `if err != nil { t.Fatal(err) }` after a call that throws in C++ is just the call: doctest fails the test case and prints `what()`.
 - Table-driven tests keep their shape: a local `struct` for the row, a `std::vector` of rows, and a range-`for`. When Go's message uses the row index, the loop is `for (int i = 0; i < int(tests.size()); i++)`, with `const test& tt = tests[i];` and `CAPTURE(i);`. `t.Run` inside the loop becomes `CAPTURE(tt.name);`, and a standalone `t.Run` becomes `SUBCASE("name")`.
 - Never use a structured binding inside `CAPTURE`, `INFO` or a lambda: they capture by reference, which clang rejects for structured bindings in C++17 (g++ accepts it). Copy it to a named local first, or unpack with `std::tie`.
 - Expected errors: `CHECK_THROWS_WITH_AS(p.ParseProgram(), "line 3: ...", ParseError);` checks the whole message, not a substring. To check position fields, catch `const ParseError& e`. If part of the message comes from the standard library, catch the exception and check the fixed prefix with `stringsIndex(err, "...") == 0`.

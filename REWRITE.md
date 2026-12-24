@@ -91,7 +91,7 @@ The Go packages stay where they are until unit 7.1.
 | 1.5 | `ast` | done |
 | 1.6 | `parse_error` + tests | done |
 | 1.7 | `formattext` + font config loading + tests. Comes before the parser, which calls `LoadFontConfig` | done |
-| 1.8 | `parser` + tests (may split: top-level statements / expressions and control flow / compile-time switches) | todo |
+| 1.8 | `parser` + tests (may split: top-level statements / expressions and control flow / compile-time switches) | done |
 | 1.9 | `emitter` (`chunk`, `branch`, `emitter`) + fixture runner | todo |
 
 ### Phase 2 — CLI and release (poryscript)
@@ -100,7 +100,8 @@ The Go packages stay where they are until unit 7.1.
 |---|---|---|
 | 2.1 | `main.cpp`: Go-`flag`-compatible argument parsing, config loading, file I/O in binary mode | todo |
 | 2.2 | Differential run against real project corpora; fix any divergences | todo |
-| 2.3 | Release CI for Linux, macOS, Windows; same zip names and contents | todo |
+| 2.3 | Fix the parser bugs listed under "Go parser bugs to fix before 4.0.0". After 2.2, because the fixes change output and 2.2 compares against Go | todo |
+| 2.4 | Release CI for Linux, macOS, Windows; same zip names and contents | todo |
 
 ### Phase 3 — Refactor library (poryscript)
 
@@ -206,17 +207,69 @@ The Go packages stay where they are until unit 7.1.
   inserted the bad rule's replacement around every character of the strings
   after the first `format()`. Patterns that only Go accepts (`(?i)x`, an
   unescaped `{`) now stop the build.
+- **Negative `var_name_arg_position`**: Go panics with a stack trace and exit
+  code 2. The port throws a `std::out_of_range`, which `main` reports as
+  `PORYSCRIPT ERROR` (exit 1); its text comes from the standard library.
+- **Deep nesting overflows the stack.** Go's stacks grow; C++'s do not. With a
+  1 MB stack the parser segfaults at about 590 nested `if`s, 2,270 nested
+  parentheses in a condition, or 1,190 `||` terms; with 8 MB at about 4,800,
+  18,400 and 9,700 (g++ 11, `-O2`). Not measured on native Windows.
+- **A `Parser` is single-use after an error.** `breakStack` and
+  `continueStack` are never reset, in Go or in C++. In Go the abandoned loop
+  node stays alive; in C++ it has been freed, so calling `ParseProgram()` again
+  on a parser that threw can leave `ScopeStatment` dangling. Nothing in this
+  repo reuses a parser; pls (unit 5.5) must build a new one for every parse.
 - **Regexes in pls**: Go uses RE2 syntax; `std::regex` differs. The pattern
   compiled from a variable in `parse/token.go` needs tracing before 5.2.
+
+## Go parser bugs to fix before 4.0.0
+
+Found while porting `parser.go` (unit 1.8). The port reproduces each one on
+purpose, so that it stays byte-identical to Go until unit 2.2 has run. Marcus
+decided on 2026-12-23 to fix them for 4.0.0 in unit 2.3, not during the port.
+Each fix needs a test and a CHANGELOG entry; pls shares the parser, so check
+its behaviour too. Go 3.6.x stays as it is.
+
+1. **Wrong precedence of `||` after `&&`.** The most serious of these: real
+   scripts are miscompiled. Two forms, both confirmed:
+   - `flag(A) && flag(B) && flag(C) || flag(D)`, with no parentheses, parses as
+     `(A && B) && (C || D)`. Run through the Go CLI with A unset and D set, the
+     script returns without reaching the body. After `A && B`, a following `&&`
+     parses everything to its right with `parseBooleanExpression(false, ...)`
+     (`parser.go:1901`).
+   - `flag(A) && (flag(B)) || flag(C)` parses as `A && (B || C)`.
+
+   `A && B || C`, `A && B || C && D`, `(A) && B || C` and `A || B && C` parse
+   correctly. A fix must cover both forms.
+2. **Text `poryswitch` loses the string type on the `_` fallback.** With
+   `_: ascii"foo"` selected as the fallback, the text gets the `ascii`
+   terminator but an empty `StringType`.
+3. **Tokens that are never checked.** `flag(A) && flag(B) foo flag(C)` is
+   accepted, with the token type `IDENT` stored as the operator. `switch (var(X) foo {` is
+   accepted with any token in place of `)`.
+4. **Duplicate `format()` parameter not reported.** The second unnamed
+   parameter is not recorded as given, so
+   `format("a", 100, "TEST", fontId="...")` reports no duplicate.
+5. **Error position for an unknown default font.** The error is reported at
+   line 0.
+6. **Brace-form `poryswitch` cases fail inside `moves(...)`.**
+   `moves(poryswitch(V) { A { up } })` fails with "expected movement command,
+   but got '}' instead", because the closing token `)` is passed down into the
+   braced case (`parser.go:1005`). The colon form works.
+7. **Typos in error messages** (lowest priority; changing them changes
+   user-visible text and the parse-error fixtures): a mismatched quote in
+   ``Got '%s` instead``, and "mulplier" for "multiplier".
+
+Items 1 to 4 and 6 were confirmed against real Go output; 5 and 7 by reading.
 
 ## Not yet verified
 
 - **macOS**: nothing has been run on macOS or built with Apple's clang++.
   Unit 1.1 was built with g++ 11 (WSL) and g++ 14 (MSYS2 UCRT64), and the
-  Makefile was run under GNU make 3.81 built from source. Units 1.2 to 1.7
+  Makefile was run under GNU make 3.81 built from source. Units 1.2 to 1.8
   were built with g++ 11 and clang++ 14 (both WSL) and g++ 14 (MSYS2 UCRT64).
-- **MSYS2 clang++**: units 1.1 to 1.7 pass `make check STRICT=1` with clang++ 23
-  (CLANG64), run by hand during units 1.3 to 1.7. It is not part of the per-unit
+- **MSYS2 clang++**: units 1.1 to 1.8 pass `make check STRICT=1` with clang++ 23
+  (CLANG64), run by hand during units 1.3 to 1.8. It is not part of the per-unit
   Windows check or CI, and no test in `tests/` covers the initialisation order.
 - **CI**: `.github/workflows/cpp-dev.yml` has never run; the branch is local.
 - **`tests/difftest.sh`**: not run on macOS or through `shellcheck`.
@@ -249,3 +302,4 @@ None.
 | 2026-12-23 | User-written `textReplacements` regexes use `std::regex` (ECMAScript). A custom RE2-compatible engine was considered and rejected as far too much code for what poryscript needs. The differences from Go are accepted and documented. |
 | 2026-12-23 | `formattext` is ported before the parser (units renumbered: 1.6 `parse_error`, 1.7 `formattext`, 1.8 `parser`, 1.9 `emitter`), because the parser cannot be built without `LoadFontConfig`. |
 | 2026-12-23 | A `textReplacements` regex that fails to compile is a hard error (`PORYSCRIPT ERROR`, exit 1). Go warned once and kept a partial config that corrupted later text; with `std::regex` rejecting patterns Go accepted, that would have hit configs that work today. |
+| 2026-12-23 | The Go parser bugs found during the port are reproduced for now and fixed in unit 2.3, before the 4.0.0 release. |
