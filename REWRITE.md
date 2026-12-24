@@ -105,8 +105,8 @@ The Go packages stay where they are until unit 7.1.
 | Unit | Scope | Status |
 |---|---|---|
 | 2.1 | `main.cpp`: Go-`flag`-compatible argument parsing, config loading, file I/O in binary mode | done |
-| 2.2 | Differential run against real project corpora; fix any divergences | todo |
-| 2.3 | Fix the parser bugs listed under "Go parser bugs to fix before 4.0.0". After 2.2, because the fixes change output and 2.2 compares against Go | todo |
+| 2.2 | Differential run against real project corpora; fix any divergences | done |
+| 2.3 | Fix the parser and emitter bugs listed under "Go parser bugs to fix before 4.0.0". After 2.2, because the fixes change output and 2.2 compares against Go | todo |
 | 2.4 | Release CI for Linux, macOS, Windows; same zip names and contents. Change the version that `-v` prints from `3.6.1` to `4.0.0` here | todo |
 
 ### Phase 3 — Refactor library (poryscript)
@@ -309,8 +309,8 @@ Items 1 to 4 and 6 were confirmed against real Go output; 5 and 7 by reading.
 ### Go emitter bugs
 
 Found while porting and reviewing the emitter (unit 1.9), and reproduced on
-purpose like the parser bugs above. Marcus has not yet decided whether these
-are fixed for 4.0.0; item 5 may be intended. Each was confirmed against real
+purpose like the parser bugs above. Marcus decided on 2026-12-24 that unit 2.3
+fixes these too. Item 5 may have been intended. Each was confirmed against real
 Go output; "invalid" was checked with `arm-none-eabi-as`/`ld`. Bodies are
 inside `script S { ... }`.
 
@@ -346,6 +346,57 @@ inside `script S { ... }`.
    `if (flag(A) && flag(B) foo flag(C)) { a }` emits `goto S_-1`, which does
    not link. When the bad expression is the right operand of another `&&` or
    `||`, Go panics; see "Known hazards". Fixing parser bug 3 removes both.
+
+## Differential run on real projects (unit 2.2)
+
+Run on 2026-12-24 with `tests/difftest.sh` and a second, independent
+comparison. The corpus was 7,794 `.pory` files from 53 project trees (49
+public GitHub repositories and four local projects), plus 1,551 files derived
+from them to exercise text replacements. No source file changed as a result.
+
+- **Linux**: stdout, stderr and exit status of the C++ tool equal the Go
+  tool's (3.6.1, built with Go 1.19.13 and with Go 1.25.5) on every file, with
+  each project's own flags, with `-optimize=false`, with `-lm` flipped, with
+  both, and with `-f`/`-l` set; through `-i`, stdin and `-o`. The
+  `STRICT=1 SANITIZE=1` build gives the same output with no sanitizer report.
+- **Windows** (MSYS2 UCRT64 g++ against a cross-compiled Go `.exe`): identical
+  on every file with the projects' own flags, with `/` and with `\` paths.
+  Other flag sets were not run there.
+- **59 real files fail in both tools.** 54 of them put a line break inside
+  `format("...")`, which 3.5.x joined with a space and 3.6.0 rejects
+  ("auto strings cannot be used with format()"); three public projects still
+  on 3.5.2 are affected, and the CHANGELOG lists that change only as "Added".
+  The other five are not poryscript or are never compiled.
+- **How often the listed Go bugs occur in the corpus**: the `&&`/`||`
+  precedence forms, the two `switch` `default` miscompiles, code after
+  `break`, `continue` in `do...while`, and duplicate labels do not occur.
+  A `default` sharing a later case's body occurs in 21 switches, all harmless
+  (no nested control flow or label in the body). Autovar line marker 0 occurs
+  367 times. `poryswitch` and string types are almost unused in the corpus,
+  so they rest on the generated-input comparisons of units 1.8 and 1.9.
+- **Speed**: the totals are equal within noise (about 1 ms per file). Files
+  with many `format()` calls are up to 1.6 times slower in C++ (11.9 ms
+  against 7.2 ms for 1,145 calls), which profiling attributes to copying the
+  font's width table on each call (`font = it->second` in `src/parser.cpp`),
+  not to `std::regex`. Not changed.
+
+## After the rewrite
+
+Things Marcus wants to come back to once the port is finished (after unit
+7.1). They are not part of any unit above.
+
+- **`format()` is up to 1.6 times slower than in Go.** Measured in unit 2.2:
+  a file with 1,145 `format()` calls takes 11.9 ms in C++ against 7.2 ms in
+  Go, and one with fewer takes 3.3 ms against 2.0 ms. Whole-corpus totals are
+  equal within noise. Profiling points at copying `std::map` nodes: `Fonts
+  font; ... font = it->second;` in `src/parser.cpp` copies the font's whole
+  width table on every `format()` call, a form STYLE.md prescribes for
+  `fonts.Fonts[fontID].X`. A `const Fonts*` with a zero fallback should avoid
+  the copy; untested. Removing the regex replacements barely changed the
+  time, so `std::regex` is not the cause.
+- **Other performance work and remaining bugs**: the surviving-mutant test
+  gaps noted in units 1.8 and 1.9, and anything on the bug lists that unit 2.3
+  leaves open.
 
 ## Not yet verified
 
@@ -391,4 +442,5 @@ None.
 | 2026-12-24 | From unit 2.1 the default `make` target builds the C++ tool; `make go` builds the Go binary to `build/poryscript-go` for comparison. |
 | 2026-12-24 | Windows builds link with `-static`, so `poryscript.exe` runs outside an MSYS2 shell without MinGW DLLs. |
 | 2026-12-24 | The Windows tool embeds a UTF-8 `activeCodePage` manifest (`src/poryscript.manifest`, compiled with `windres`). Without it a non-ASCII `-s` value silently selected the wrong `poryswitch` case. Marcus first declined it, then approved it after seeing that case. |
+| 2026-12-24 | Unit 2.3 fixes the Go emitter bugs as well as the parser bugs. Performance work waits until after the rewrite (see "After the rewrite"). |
 | 2026-12-24 | `-v` keeps printing `3.6.1` until unit 2.4, so the port stays identical to Go through the differential run. |
