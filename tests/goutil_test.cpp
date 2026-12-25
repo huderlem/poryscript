@@ -3,6 +3,7 @@
 #include <limits>
 #include <memory>
 #include <regex>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -28,6 +29,35 @@ TEST_CASE("fmtSprintf")
 
     std::string text(5000, 'a');
     CHECK(fmtSprintf("<%s|%d|%s>", text.c_str(), 7, text.c_str()) == "<" + text + "|7|" + text + ">");
+}
+
+TEST_CASE("stringSlice")
+{
+    struct test {
+        int low = 0;
+        int high = 0;
+        std::string want;
+    };
+    std::vector<test> tests = {
+        {0, 4, "abcd"},
+        {1, 3, "bc"},
+        {0, 0, ""},
+        {4, 4, ""},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.low);
+        CAPTURE(tt.high);
+        CHECK(stringSlice("abcd", tt.low, tt.high) == tt.want);
+    }
+    CHECK(stringSlice("", 0, 0) == "");
+
+    // Go panics for each of these.
+    CHECK_THROWS_AS(stringSlice("abcd", -1, 2), std::out_of_range);
+    CHECK_THROWS_AS(stringSlice("abcd", 0, -1), std::out_of_range);
+    CHECK_THROWS_AS(stringSlice("abcd", -2, -1), std::out_of_range);
+    CHECK_THROWS_AS(stringSlice("abcd", 3, 2), std::out_of_range);
+    CHECK_THROWS_AS(stringSlice("abcd", 0, 5), std::out_of_range);
+    CHECK_THROWS_AS(stringSlice("abcd", 5, 5), std::out_of_range);
 }
 
 TEST_CASE("stringsSplit")

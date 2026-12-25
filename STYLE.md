@@ -68,7 +68,7 @@ this->returnID = newChunk->id;
 - Indices and counts are `int`, never `size_t`. Convert at the point of use with the functional cast, mirroring Go's `int(x)`: `i == int(curChunk->statements.size()) - 1`. `-Wold-style-cast` doesn't flag that form. Never subtract from an unconverted `size()`, because an empty container underflows.
 - Initialise every scalar, both struct fields (`int LineNumber = 0;`) and locals, because Go zero-initialises and C++ doesn't.
 - Every Go type becomes a `struct` with no `public:`/`private:` sections. Go's capitalisation already marks what is internal, and Go tests reach unexported fields.
-- Go string types become an alias plus constants: `using Type = std::string;` and, in the header, `static const Type SCRIPT = "SCRIPT";`. Unexported string constants are `static const std::string` in the `.cpp`, and integer constants are `constexpr int`. `iota` enums become unscoped `enum StringStyle { StyleAuto, StyleConcatenated, StyleSingleLine };`.
+- Go string types become an alias plus constants: `using Type = std::string;` and, in the header, `static const Type SCRIPT = "SCRIPT";`. Unexported string constants are `static const std::string` in the `.cpp`, and integer constants are `constexpr int`. `iota` enums become an unscoped `enum breakType { breakNewline, breakScroll, breakPage };`. An enum that Go code converts from an unchecked `int` (pls does, for `StringStyle`) gets a fixed type, `enum StringStyle : int`, because converting an out-of-range value is undefined behavior without one.
 - Never use `inline` for a non-`constexpr` constant in a header. MSYS2's clang++ initialises `inline` variables out of order across files, which left the `keywords` table in `token.cpp` full of empty strings. With `static const`, each file has its own copies, initialised before any table below the `#include`. The order between files is still undefined, so a namespace-scope initialiser must never call a function from another `.cpp` that reads a table or string constant (`GetIdentType`, `IsStringLikeToken`).
 - Go composite literals:
   - Built straight into a field or a fresh local: assign the fields in place, one per line, in Go's order.
@@ -110,6 +110,7 @@ for (int i = 0; i < int(line.size()); i += size) {
 
 | Go | C++ | Notes |
 |---|---|---|
+| `var xs = []struct{...}{...}` at package level | `static const struct { ... } xs[] = {...};` | Keeps the struct unnamed, as in Go. |
 | `[]T` | `std::vector<T>` | `append(xs, ys...)` is `xs.insert(xs.end(), ys.begin(), ys.end())`. For move-only elements, use a `for` loop with `std::move`. If `ys` is a call, store its result in a local first (`bodyChildren`), because both iterators must come from the same vector. `append([]T{x}, ys...)` starts from a local built as `std::vector<T> xs = {x};`. |
 | `xs[a:b]` | `std::vector<T>(xs.begin() + a, xs.begin() + b)` | A copy. None of the Go code writes through a slice alias. |
 | `map[K]V` | `std::map<K, V>` | Ordered and deterministic. Iteration is in byte order, the same order as Go's `sort.Strings`, so where Go collects and sorts map keys (the valid fontIDs list in `FormatText`) a plain loop over the map gives the same result. |
@@ -119,9 +120,10 @@ for (int i = 0; i < int(line.size()); i += size) {
 | `v, ok := m[k]` | `if (auto it = m.find(k); it != m.end())` | For existence only, use `m.count(k) > 0`. A key known to be present is read with `m.at(k)`. |
 | `m[k]` as a read | `m[k]`, but only where an inserted zero can't be observed | Allowed only when the map is never iterated, sized or membership-tested (`caseValues`, `jumpChunks`, `inlineTextCounts`). Read `FontConfig.Fonts` with `find` and an explicit zero fallback; an inserted entry would suppress the "unknown fontID" error. Where `parser.go` reads `p.fonts.Fonts[fontID].X`, copy the font into a local once per function, after `fontID` is final, and read the fields from it: `Fonts font;`, then `if (auto it = fonts->Fonts.find(fontID); it != fonts->Fonts.end()) { font = it->second; }`, then `maxWidth = font.MaxLineLength;`. |
 | `v, ok := m[k]`, then `if !ok { v, ok = m["_"]; if !ok && ... }` | `auto it = m.find(k); if (it == m.end()) { it = m.find("_"); ... }` | Then, `if (it != m.end()) { v = it->second; }` into a `v` that starts out zero. For a map of move-only values, that is `std::move(it->second)`. If one function does this twice, the iterators are named after their value (`statementsIt`, `impDataIt`). |
-| `xs[i]`, where `i` comes from user input that Go doesn't check | `xs.at(i)` | Go panics when `i` is out of range; `[]` would be undefined behavior. The only one is `var_name_arg_position`, which can be negative. |
+| `xs[i]`, where `i` comes from user input that Go doesn't check | `xs.at(i)` | Go panics when `i` is out of range; `[]` would be undefined behavior. These are `var_name_arg_position`, which can be negative, and in `refactor`, the token index of `IsFormatStringToken` and the line number of a token passed to `ComputeConversionIndent`. |
 | `strings.Builder` | `std::string sb;` with `sb += ...` | `Len()` is `size()`, `Reset()` is `clear()`, `String()` is `sb`. A `*strings.Builder` parameter is `std::string& sb`. |
 | `s[a:b]` on a string | `s.substr(a, b - a)` | `substr` takes a length, not an end. |
+| `s[a:b]` on a string, where Go panics for some callers' `a` and `b` | goutil's `stringSlice(s, a, b)` | It throws where Go panics. `substr` doesn't: it accepts a negative length. Used in `ExtractTokenSourceText`. |
 | `a, b, found := strings.Cut(s, sep)` | `int i = stringsIndex(s, sep);`, then `s.substr(0, i)` and `s.substr(i + 1)` | `found` is `i != -1`. Only the fixture runners use it, with a one-character `sep`. |
 | `len(s) > 0` | `!s.empty()` | |
 
@@ -257,7 +259,7 @@ if (std::optional<ParseError> err = expectPeek(IDENT)) {
 }
 ```
 
-At the two call sites that return `err` itself, write `throw *err;`. Never catch an exception except in `main`, pls's handlers and tests, and the one `catch (const std::regex_error& e)` in `compileReplacements`, which rethrows it as a `std::runtime_error`. No other exception types, except what `at()` throws (see "Containers and strings"). That is the only place where a Go panic on user input becomes a thrown exception.
+At the two call sites that return `err` itself, write `throw *err;`. Never catch an exception except in `main`, pls's handlers and tests, and the one `catch (const std::regex_error& e)` in `compileReplacements`, which rethrows it as a `std::runtime_error`. No other exception types, except what `at()`, `stringSlice` and `std::string(n, ' ')` throw where Go panics (see "Containers and strings").
 
 ## Go standard library
 
@@ -267,7 +269,7 @@ At the two call sites that return `err` itself, write `throw *err;`. Never catch
 |---|---|
 | `fmt.Sprintf`, `fmt.Errorf` | `fmtSprintf(format, ...)`, a printf-style function marked `__attribute__((format(printf, 1, 2)))`. Copy Go's format string verbatim, so user-visible messages can be grepped in both codebases. Pass strings as `.c_str()`; `-Werror=format` rejects a `std::string`. Go's `%v` on an int is `%d`. For `%s` on a slice, or `%q`, build the text Go would print. The only `%q`, in `chunk.renderStatements`, is written `\"%s\"` without escaping, because its argument is a token literal and the parser never produces a statement that reaches it. A `.c_str()` argument is cut off at its first NUL byte, which Go would print. |
 | `strings.Split`, `SplitN`, `Join`, `Index`, `ReplaceAll`, `HasSuffix`, `ContainsAny`, `TrimLeft`, `TrimRight`, `TrimRightFunc` | `stringsSplit` and so on. `stringsIndex` returns -1 on a miss, like Go. |
-| `strings.Repeat(" ", n)`, `sort.Ints` | `std::string(n, ' ')`, `std::sort` |
+| `strings.Repeat(" ", n)`, `sort.Ints` | `std::string(n, ' ')`, `std::sort`. For a negative `n`, Go panics and `std::string` throws a `std::length_error`. |
 | `utf8.DecodeRuneInString`, `RuneCountInString`, `RuneError`, `sb.WriteRune`, `string(r)` | `utf8DecodeRuneInString(s, offset)` returning `std::tuple<char32_t, int>`, `utf8RuneCountInString`, `utf8RuneError`, `utf8AppendRune(sb, r)`, `stringFromRune(r)` |
 | `unicode.IsLetter`, `IsDigit`, `IsSpace` | `unicodeIsLetter` and so on, backed by `src/unicode_tables.cpp` (not `<cctype>`; the lexer tests use `giveitém_std`). That file is generated by `go run tools/gen_unicode_tables.go`, run from the repo root with Go 1.19, the version that built 3.6.1, whose tables are Unicode 13.0.0. The generator refuses any other Unicode version and leaves the file as it was. The file states the version and is never hand-edited. |
 | `strconv.ParseInt(s, 0, 64)` | `strconvParseInt(s)` returning `std::tuple<int64_t, std::string>`, with Go's base prefixes and error text. The one difference is an unprintable non-ASCII character in `s`, which Go escapes in the error; an INT token can't contain one. Where Go discards the error, write `std::tie(num, std::ignore) = ...`. |

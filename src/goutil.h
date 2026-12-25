@@ -18,6 +18,9 @@ namespace poryscript {
 // cut off at its first NUL byte, which Go would print.
 __attribute__((format(printf, 1, 2))) std::string fmtSprintf(const char* format, ...);
 
+// Matches Go's s[low:high]. Throws a std::out_of_range where Go panics.
+std::string stringSlice(const std::string& s, int low, int high);
+
 // Matches Go's strings.Split.
 std::vector<std::string> stringsSplit(const std::string& s, const std::string& sep);
 

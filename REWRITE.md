@@ -54,10 +54,12 @@ session needs. Then:
   leaves the Go binary in place.
 - Windows check, once per unit: MSYS2 UCRT64 at `D:\msys64` (g++ 14), on a
   Windows-side checkout, with `make all check STRICT=1`.
-- Sibling repos, all on the Windows side: `poryscript-pls` and
-  `poryscript-playground` next to this repo under
-  `D:\Documents\GoWork\src\github.com\huderlem\`, and the VS Code extension
-  at `D:\Documents\JavaScript Projects\poryscript-language`.
+- Sibling repos: the playground is worked on in `~/poryscript-playground`, a
+  copy Marcus made that holds its latest state (the Windows-side checkout has
+  uncommitted history and is not the one to use). On the Windows side:
+  `poryscript-pls` under `D:\Documents\GoWork\src\github.com\huderlem\`,
+  and the VS Code extension at
+  `D:\Documents\JavaScript Projects\poryscript-language`.
 - A local pokeemerald-expansion checkout, for checking Makefile variable
   clashes and as a differential-test corpus:
   `D:\Documents\GBA-ROM-Hacking\pokeemerald`.
@@ -115,7 +117,7 @@ The Go packages stay where they are until unit 7.1.
 
 | Unit | Scope | Status |
 |---|---|---|
-| 3.1 | `refactor` + tests (used only by pls) | todo |
+| 3.1 | `refactor` + tests (used only by pls) | done |
 
 ### Phase 4 — Playground (poryscript-playground)
 
@@ -327,6 +329,20 @@ All of this belongs to unit 7.1, which therefore comes before the tag.
   node stays alive; in C++ it has been freed, so calling `ParseProgram()` again
   on a parser that threw can leave `ScopeStatment` dangling. Nothing in this
   repo reuses a parser; pls (unit 5.5) must build a new one for every parse.
+- **`refactor` panics in Go for some arguments; the port throws.** The pls
+  handlers must catch `const std::exception&`. No token lexed from the content
+  passed with it did this in the differential run (33,535 scripts, of which the
+  lexer accepted 32,353).
+  - `IsFormatStringToken`: an index of 2 or more that is greater than the number
+    of tokens (`std::out_of_range`).
+  - `ExtractTokenSourceText`, when both lines exist (`std::out_of_range`): a
+    negative start or end column, or, for a token on one line, a start column
+    after the end column once both are limited to the length of the line.
+  - `ComputeConversionIndent`, unless the target is single-line: a line number
+    below 1 (`std::out_of_range`), or a start column below 0 for concatenated or
+    below -1 for auto (`std::length_error`). For auto, -1 gives an empty string.
+- **`refactor` oddities**: converting a string can change its text. See "Go
+  refactor bugs" below.
 - **Regexes in pls**: Go uses RE2 syntax; `std::regex` differs. The pattern
   compiled from a variable in `parse/token.go` needs tracing before 5.2.
 
@@ -418,6 +434,31 @@ inside `script S { ... }`.
    not link. When the bad expression is the right operand of another `&&` or
    `||`, Go panics; see "Known hazards". Fixing parser bug 3 removes both. Fixed in unit 2.3.
 
+### Go refactor bugs
+
+Found while porting `refactor.go` (unit 3.1). The port reproduces them; none is
+fixed. Marcus deferred them until after the rewrite (see "After the rewrite").
+The outputs are Go's.
+`<LF>` and `<CR>` stand for real line breaks, and the indent argument is empty.
+
+1. **A backslash hides the quote after it**, but the lexer has no escaped quotes.
+   `"a\" "b"` becomes `"a\" "` as auto or single-line, losing the `b`.
+2. **Quotes in a comment between concatenated strings count as text.**
+   `"a\n" // say "hi"<LF>"b"` becomes `"a\nhib"` as single-line.
+3. **Converting to auto loses break codes and spaces.** `"a\n"` becomes
+   `"a<LF>"`, which the lexer reads as `a`. `"a\n\nb"` becomes `"a<LF><LF>b"`,
+   read as `a\pb`. `"a\lb"` becomes `"a<LF>b"`, read as `a\nb`. `"a\n  b"` becomes
+   `"a<LF>  b"`, read as `a\nb`.
+4. **A lone `\r` inside a line of an auto string is kept**, though the lexer
+   treats it as a line break; at the end of a line it is dropped. `"a<CR>b"`
+   comes out unchanged as single-line.
+5. **The indent counts bytes, not columns.** `ComputeConversionIndent` returns
+   one space per byte before the quote for concatenated, and one more for auto.
+   For `é"a\nb"` that is 2 and 3 spaces, where the quote is in column 1. A tab
+   counts as one space.
+6. **Mixed styles count as concatenated.** `"a\nb" "c<LF>d"` becomes
+   `"a\nbc<LF>d"` as single-line, which still contains a real line break.
+
 ## Differential run on real projects (unit 2.2)
 
 Run on 2026-12-24 with `tests/difftest.sh` and a second, independent
@@ -469,6 +510,9 @@ Things Marcus wants to come back to once the port is finished (after unit
 - **Other performance work and remaining bugs**: the surviving-mutant test
   gaps noted in units 1.8 and 1.9, and anything on the bug lists that unit 2.3
   leaves open.
+- **The six "Go refactor bugs"** in the string-style conversion (unit 3.1),
+  listed in their own subsection above. Two of them lose or corrupt text. They
+  affect only the language server's convert-string code actions.
 
 ## Not yet verified
 
@@ -534,3 +578,5 @@ None.
 | 2026-12-25 | The Linux release is a static binary (glibc), because a dynamic one does not start on distros older than the build machine. |
 | 2026-12-25 | The macOS release is universal (Apple silicon and Intel), for macOS 11 or later. |
 | 2026-12-25 | The Windows release needs Windows 10 or later, because it uses the C runtime that is part of Windows 10. The Go one ran on Windows 7. |
+| 2026-12-25 | The six Go `refactor` bugs found in unit 3.1 are not fixed during the rewrite; they are listed under "After the rewrite". |
+| 2026-12-25 | The playground (phase 4) is worked on in `~/poryscript-playground`. |

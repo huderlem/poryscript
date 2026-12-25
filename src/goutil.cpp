@@ -11,6 +11,7 @@
 #include <limits>
 #include <memory>
 #include <regex>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -51,6 +52,14 @@ std::string fmtSprintf(const char* format, ...)
     std::vsnprintf(result.data(), result.size() + 1, format, args);
     va_end(args);
     return result;
+}
+
+std::string stringSlice(const std::string& s, int low, int high)
+{
+    if (low < 0 || high < low || high > int(s.size())) {
+        throw std::out_of_range(fmtSprintf("slice bounds out of range [%d:%d] with length %d", low, high, int(s.size())));
+    }
+    return s.substr(low, high - low);
 }
 
 std::vector<std::string> stringsSplit(const std::string& s, const std::string& sep)
