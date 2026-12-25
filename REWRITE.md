@@ -109,7 +109,7 @@ The Go packages stay where they are until unit 7.1.
 | 2.1 | `main.cpp`: Go-`flag`-compatible argument parsing, config loading, file I/O in binary mode | done |
 | 2.2 | Differential run against real project corpora; fix any divergences | done |
 | 2.3 | Fix the parser and emitter bugs listed under "Go parser bugs to fix before 4.0.0". After 2.2, because the fixes change output and 2.2 compares against Go | done |
-| 2.4 | Release CI for Linux, macOS, Windows; same zip names and contents. Change the version that `-v` prints from `3.6.1` to `4.0.0` here | todo |
+| 2.4 | Release CI for Linux, macOS, Windows; same zip names and contents. Change the version that `-v` prints from `3.6.1` to `4.0.0` here | done |
 
 ### Phase 3 — Refactor library (poryscript)
 
@@ -148,6 +148,70 @@ The Go packages stay where they are until unit 7.1.
 |---|---|---|
 | 7.1 | Remove Go sources; update README build/install instructions and CHANGELOG; delete this file | todo |
 
+## Release builds (unit 2.4)
+
+`.github/workflows/cpp-dev.yml` builds the three zips on pushes to `master` or
+`cpp-rewrite`, on pull requests to `master`, and on any tag. On a tag, once
+every other job has passed, its `release` job publishes them. `go-dev.yml` no
+longer runs on tags or publishes. Zip names, directory names and file lists are
+the same as for 3.6.1.
+
+| Zip | Built with | Runs on | 3.6.1 (Go 1.19) ran on |
+|---|---|---|---|
+| `poryscript-linux` | `make CXX=g++ LDFLAGS=-static` | x86-64, kernel 3.2 or later, any or no libc | x86-64, kernel 2.6.32 or later |
+| `poryscript-mac` | `make CXX="clang++ -arch arm64 -arch x86_64 -mmacosx-version-min=11.0"` | macOS 11 or later, Apple silicon and Intel | Apple silicon only (inferred from the runner image), macOS 11 or later |
+| `poryscript-windows` | `make CXX=g++` in MSYS2 UCRT64 | x86-64 Windows 10 or later | Windows 7 or later |
+
+- **Linux**: linked statically with glibc. A default build needs the glibc of
+  the machine that built it, and one from Ubuntu 22.04 does not start on 20.04.
+  Static glibc's usual problems (`dlopen`, name lookups, iconv, locales) don't
+  apply: poryscript uses none of those.
+- **Windows**: the UCRT is part of Windows 10. The older systems it can be
+  installed on are untested.
+- **Unsigned**, as the Go releases were, so Gatekeeper and SmartScreen warn as before.
+
+### Cutting a release
+
+Move this section to the README or a maintainer document in unit 7.1.
+
+- **Any tag publishes a normal release, which can become "Latest".** Never push a
+  throwaway tag to test the workflow. Push a branch it runs on and use the zips
+  attached to the run instead.
+- **A tag runs the workflows of the commit it points at.** A Go 3.6.x fix tagged
+  on a commit from before unit 2.4 is published by the old Go workflow, and
+  could take "Latest" from 4.0.0.
+
+1. Finish everything under "Still to fix before 4.0.0" below. The README and
+   CHANGELOG go into the zips, so this has to happen before the tag.
+2. In the CHANGELOG, rename `[Unreleased]` to `[4.0.0] - <date>`, add a new empty
+   `[Unreleased]` above it, and fix the links at the bottom: `[Unreleased]`
+   compares from `4.0.0`, `[4.0.0]` is new, and the existing `[3.6.0]` link to
+   `3.6.0...3.6.1` should be `[3.6.1]`, which has none.
+3. Push the branch. Check that every job passes, the macOS ones above all, since
+   nothing has been tested there. Download the three artifacts from the run's
+   page and try them.
+4. Merge to `master`, remove the `cpp-rewrite` line from the triggers in
+   `cpp-dev.yml`, and wait for CI to pass on `master`.
+5. Tag that commit without a `v`, like the existing tags:
+   `git tag 4.0.0 && git push origin 4.0.0`.
+6. Wait for the whole run. If a job before `release` fails, nothing has been
+   published.
+7. Add the release notes on GitHub, and check that the release is marked "Latest".
+8. Download each zip from the release and run `-v`.
+
+### Still to fix before 4.0.0
+
+All of this belongs to unit 7.1, which therefore comes before the tag.
+
+- README: the Go workflow and codecov badges.
+- README, "Basic Installation": names only the Linux zip, and says nothing about
+  the oldest supported Windows and macOS versions.
+- README, "Text Replacements": "Go-flavored regular expression".
+- README, "Building from Source" and "Running the tests": describe Go.
+- CHANGELOG: no entries yet for the C++ rewrite (building from source needs a C++
+  compiler, not Go), the change of regex dialect, a bad `textReplacements` regex
+  now being an error, dropping Windows 7 and 8, and the universal macOS binary.
+
 ## Known hazards
 
 - **CLI flags** must match Go's `flag` package: `-optimize=false`, `-lm=false`,
@@ -168,7 +232,7 @@ The Go packages stay where they are until unit 7.1.
   U+FFFD; json11 keeps the bytes.
   `tests/json11_test.cpp` records the behaviour the port relies on.
 - **Unicode**: the lexer accepts any Unicode letter in identifiers, so the port
-  carries generated tables matching the Go version used for releases.
+  carries generated tables matching the Go version that built 3.6.1.
 - **`strconv.ParseInt` base-0 rules** (`0435` octal, `09` an error) and its
   user-visible error text.
 - **OS error text** (`open x: no such file or directory`) matches Go on Linux.
@@ -408,14 +472,27 @@ Things Marcus wants to come back to once the port is finished (after unit
 
 ## Not yet verified
 
-- **macOS**: nothing has been run on macOS or built with Apple's clang++.
+- **macOS**: nothing has been run on macOS or built with Apple's clang++,
+  including the universal binary for releases.
   Unit 1.1 was built with g++ 11 (WSL) and g++ 14 (MSYS2 UCRT64), and the
   Makefile was run under GNU make 3.81 built from source. Units 1.2 to 1.9
   were built with g++ 11 and clang++ 14 (both WSL) and g++ 14 (MSYS2 UCRT64).
 - **MSYS2 clang++**: units 1.1 to 1.9 pass `make check STRICT=1` with clang++ 23
   (CLANG64), run by hand during units 1.3 to 1.9. It is not part of the per-unit
   Windows check or CI, and no test in `tests/` covers the initialisation order.
-- **CI**: `.github/workflows/cpp-dev.yml` has never run; the branch is local.
+- **CI**: no job of either workflow, as they now stand, has ever run on GitHub;
+  the branch is local. Unit 2.4 ran every Linux job of `cpp-dev.yml` in an Ubuntu
+  26.04 root filesystem (g++ 15.2, clang++ 21), the Windows `package` steps in a
+  local MSYS2, and the `release` step with a stand-in for `gh`. Not run at all:
+  the macOS jobs (both architectures, `lipo`, Rosetta on the runner), passing the
+  zips between jobs, and publishing with `gh`.
+- **Newer compilers**: MSYS2 now ships GCC 16; only g++ 14 was used there locally.
+  The runners' compilers change over time, and the `STRICT=1` jobs gate
+  releases, so a new compiler warning on tag day blocks publishing. The fix is
+  a commit and moving the tag to it, not a re-run.
+- **Release binaries**: the Linux one has run on Ubuntu 18.04, 20.04, 22.04 and
+  26.04 and Alpine 3.10, all on a 5.15 kernel. The Windows one has run on
+  Windows 11 only.
 - **`tests/difftest.sh`**: not run on macOS or through `shellcheck`.
 - **Go's `vendor/` handling**: `go.mod` says `go 1.13`, so Go ignores the
   top-level `vendor/` directory. Do not raise it while Go code remains.
@@ -452,3 +529,8 @@ None.
 | 2026-12-24 | The Windows tool embeds a UTF-8 `activeCodePage` manifest (`src/poryscript.manifest`, compiled with `windres`). Without it a non-ASCII `-s` value silently selected the wrong `poryswitch` case. Marcus first declined it, then approved it after seeing that case. |
 | 2026-12-24 | Unit 2.3 fixes the Go emitter bugs as well as the parser bugs. Performance work waits until after the rewrite (see "After the rewrite"). |
 | 2026-12-24 | `-v` keeps printing `3.6.1` until unit 2.4, so the port stays identical to Go through the differential run. |
+| 2026-12-25 | From unit 2.4 `-v` prints `4.0.0`; `main.go` keeps `3.6.1`. Comparisons with Go differ there. |
+| 2026-12-25 | Only the C++ workflow publishes releases, from unit 2.4; `go-dev.yml` keeps building and testing Go but no longer runs on tags. Confirmed by Marcus. |
+| 2026-12-25 | The Linux release is a static binary (glibc), because a dynamic one does not start on distros older than the build machine. |
+| 2026-12-25 | The macOS release is universal (Apple silicon and Intel), for macOS 11 or later. |
+| 2026-12-25 | The Windows release needs Windows 10 or later, because it uses the C runtime that is part of Windows 10. The Go one ran on Windows 7. |

@@ -24,7 +24,7 @@
 
 namespace poryscript {
 
-static const std::string version = "3.6.1";
+static const std::string version = "4.0.0";
 
 struct mapOption {
     std::map<std::string, std::string> opt;

@@ -35,6 +35,11 @@ ifeq ($(SANITIZE),1)
     override OBJ_DIR := $(OBJ_DIR)-sanitize
     CXXFLAGS += -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer
 endif
+# The sanitizers make g++ 15 warn about uninitialized memory inside <regex>. clang++
+# has no such warning, and must be told not to complain about the unknown option.
+ifeq ($(STRICT)$(SANITIZE),11)
+    CXXFLAGS += -Wno-maybe-uninitialized -Wno-unknown-warning-option
+endif
 
 SOURCES := $(wildcard src/*.cpp) vendor/json11.cpp
 OBJECTS := $(SOURCES:%.cpp=$(OBJ_DIR)/%.o)
