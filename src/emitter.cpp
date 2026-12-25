@@ -13,17 +13,20 @@
 #include "branch.h"
 #include "chunk.h"
 #include "goutil.h"
+#include "parse_error.h"
 #include "token.h"
 
 namespace poryscript {
 
 static std::vector<const Statement*> statementPointers(const std::vector<std::unique_ptr<Statement>>& statements);
+static std::vector<std::shared_ptr<chunk>> keepLabelsAfterJump(int i, const chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter);
 static conditionDestination createConditionDestination(int destinationChunk, const OperatorExpression* operatorExpression);
 static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>> createIfStatementChunks(const IfStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter);
 static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<chunk>, int> splitBooleanExpressionChunks(const BooleanExpression* expression, int& chunkCounter, int successChunkID, int failureChunkID, std::vector<std::shared_ptr<chunk>> remainingChunks, int firstID);
 static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, int> createWhileStatementChunks(const WhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter);
-static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, int> createDoWhileStatementChunks(const DoWhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter);
+static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, int, int> createDoWhileStatementChunks(const DoWhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter);
 static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, int> createSwitchStatementChunks(const SwitchStatement* stmt, int statementIndex, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter);
+static void checkScriptLabels(const std::map<int, std::shared_ptr<chunk>>& chunks, const std::string& scriptName, const Program* program);
 static std::vector<int> optimizeChunkOrder(const std::map<int, std::shared_ptr<chunk>>& chunks);
 static bool shouldEmitLineMarkers(bool enableLineMarkers, const std::string& inputFilepath);
 static void emitLineMarker(std::string& sb, int lineNumber, const std::string& inputFilepath);
@@ -156,6 +159,24 @@ static std::vector<const Statement*> statementPointers(const std::vector<std::un
     return pointers;
 }
 
+// Go drops everything after a jump, so a label there is never defined. This keeps the
+// statements from the first one that is or contains a label, and still drops the rest.
+static std::vector<std::shared_ptr<chunk>> keepLabelsAfterJump(int i, const chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter)
+{
+    for (int j = i + 1; j < int(curChunk->statements.size()); j++) {
+        std::vector<const Statement*> stmts = curChunk->statements[j]->AllChildren();
+        stmts.push_back(curChunk->statements[j]);
+        for (const Statement* stmt : stmts) {
+            if (dynamic_cast<const LabelStatement*>(stmt) != nullptr) {
+                chunkCounter++;
+                remainingChunks.push_back(curChunk->createPostLogicChunk(chunkCounter, j - 1));
+                return remainingChunks;
+            }
+        }
+    }
+    return remainingChunks;
+}
+
 std::string Emitter::emitScriptStatement(const ScriptStatement* scriptStmt, const std::set<std::string>& textLabels) const
 {
     // The algorithm for emitting script statements is to split the scripts into
@@ -239,7 +260,7 @@ std::string Emitter::emitScriptStatement(const ScriptStatement* scriptStmt, cons
             breakStatementReturnChunks[stmt] = returnID;
             breakStatementOriginChunks[stmt] = branchJump->destChunkID;
         } else if (auto* stmt = dynamic_cast<const DoWhileStatement*>(curChunk->statements[i])) {
-            auto [newRemainingChunks, branchJump, returnID] = createDoWhileStatementChunks(stmt, i, curChunk.get(), remainingChunks, chunkCounter);
+            auto [newRemainingChunks, branchJump, returnID, headerID] = createDoWhileStatementChunks(stmt, i, curChunk.get(), remainingChunks, chunkCounter);
             remainingChunks = newRemainingChunks;
             auto completeChunk = std::make_shared<chunk>();
             completeChunk->id = curChunk->id;
@@ -248,12 +269,14 @@ std::string Emitter::emitScriptStatement(const ScriptStatement* scriptStmt, cons
             completeChunk->branchBehavior = branchJump;
             finalChunks[completeChunk->id] = completeChunk;
             breakStatementReturnChunks[stmt] = returnID;
-            breakStatementOriginChunks[stmt] = branchJump->destChunkID;
+            // Go uses branchJump->destChunkID here, so 'continue' skips the loop's condition.
+            breakStatementOriginChunks[stmt] = headerID;
         } else if (auto* stmt = dynamic_cast<const BreakStatement*>(curChunk->statements[i])) {
             auto it = breakStatementReturnChunks.find(stmt->ScopeStatment);
             if (it == breakStatementReturnChunks.end()) {
                 throw std::runtime_error("could not emit 'break' statement because its return point is unknown");
             }
+            remainingChunks = keepLabelsAfterJump(i, curChunk.get(), remainingChunks, chunkCounter);
             int destChunkID = it->second;
             auto completeChunk = std::make_shared<chunk>();
             completeChunk->id = curChunk->id;
@@ -268,6 +291,7 @@ std::string Emitter::emitScriptStatement(const ScriptStatement* scriptStmt, cons
             if (it == breakStatementOriginChunks.end()) {
                 throw std::runtime_error("could not emit 'continue' statement because its return point is unknown");
             }
+            remainingChunks = keepLabelsAfterJump(i, curChunk.get(), remainingChunks, chunkCounter);
             int destChunkID = it->second;
             auto completeChunk = std::make_shared<chunk>();
             completeChunk->id = curChunk->id;
@@ -399,10 +423,6 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<chunk>, i
             std::shared_ptr<chunk> leftLink;
             std::tie(remainingChunks, leftLink, firstID) = splitBooleanExpressionChunks(binaryExpression->Left.get(), chunkCounter, successChunk->id, failureChunkID, remainingChunks, firstID);
             std::tie(remainingChunks, linkChunk, firstID) = splitBooleanExpressionChunks(binaryExpression->Right.get(), chunkCounter, successChunkID, failureChunkID, remainingChunks, firstID);
-            // Go panics here, because it doesn't check linkChunk for nil.
-            if (linkChunk == nullptr) {
-                throw std::runtime_error("could not emit boolean expression because it has an operator other than '&&' or '||'");
-            }
             auto newJump = std::make_shared<jump>();
             newJump->destChunkID = linkChunk->id;
             successChunk->branchBehavior = newJump;
@@ -416,10 +436,6 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<chunk>, i
             std::shared_ptr<chunk> leftLink;
             std::tie(remainingChunks, leftLink, firstID) = splitBooleanExpressionChunks(binaryExpression->Left.get(), chunkCounter, successChunkID, failChunk->id, remainingChunks, firstID);
             std::tie(remainingChunks, linkChunk, firstID) = splitBooleanExpressionChunks(binaryExpression->Right.get(), chunkCounter, successChunkID, failureChunkID, remainingChunks, firstID);
-            // Go panics here, because it doesn't check linkChunk for nil.
-            if (linkChunk == nullptr) {
-                throw std::runtime_error("could not emit boolean expression because it has an operator other than '&&' or '||'");
-            }
             auto newJump = std::make_shared<jump>();
             newJump->destChunkID = linkChunk->id;
             failChunk->branchBehavior = newJump;
@@ -468,7 +484,7 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, in
     return {remainingChunks, newJump, returnID};
 }
 
-static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, int> createDoWhileStatementChunks(const DoWhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter)
+static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, int, int> createDoWhileStatementChunks(const DoWhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter)
 {
     int returnID = 0;
     std::tie(remainingChunks, returnID) = curChunk->splitChunkForBranch(i, chunkCounter, remainingChunks);
@@ -496,7 +512,7 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, in
 
     auto newJump = std::make_shared<jump>();
     newJump->destChunkID = consequenceChunk->id;
-    return {remainingChunks, newJump, returnID};
+    return {remainingChunks, newJump, returnID, headerChunk->id};
 }
 
 static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, int> createSwitchStatementChunks(const SwitchStatement* stmt, int statementIndex, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter)
@@ -515,6 +531,7 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, in
     std::vector<switchCaseBranch> branchCases;
     int i = 0;
     bool processedDefaultCase = false;
+    int emptyCaseID = returnID;
     while (i < int(stmt->Cases.size())) {
         const SwitchCase* switchCase = stmt->Cases[i].get();
         int destChunkID = -1;
@@ -555,11 +572,7 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, in
                     // Apply this chunk body to all of the previous shared cases.
                     while (i < j) {
                         if (stmt->Cases[i]->IsDefault) {
-                            auto defaultChunk = std::make_shared<chunk>();
-                            defaultChunk->id = chunkCounter;
-                            defaultChunk->returnID = returnID;
-                            defaultChunk->statements = statementPointers(stmt->Cases[j]->Body->Statements);
-                            remainingChunks.push_back(defaultChunk);
+                            // Go adds the shared body to remainingChunks a second time here.
                             switchCaseBranch newSwitchCaseBranch;
                             newSwitchCaseBranch.comparisonValue = stmt->DefaultCase->Value;
                             newSwitchCaseBranch.destChunkID = destChunkID;
@@ -583,10 +596,26 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, in
             // bodies, we want to completely omit even rendering the switch statement because
             // it's a no-op. By early-returning here, we avoid adding the switch branchBehavior,
             // which will result in the switch not being rendered in the output.
-            if (branchCases.empty()) {
+            // Go also returns here when there is a default case, which drops its body.
+            if (branchCases.empty() && !processedDefaultCase) {
                 auto newJump = std::make_shared<jump>();
                 newJump->destChunkID = switchChunk->id;
                 return {remainingChunks, newJump, returnID};
+            }
+            if (processedDefaultCase) {
+                // Go leaves this case out, so its value runs the default case.
+                if (emptyCaseID == -1) {
+                    chunkCounter++;
+                    auto caseChunk = std::make_shared<chunk>();
+                    caseChunk->id = chunkCounter;
+                    caseChunk->returnID = returnID;
+                    remainingChunks.push_back(caseChunk);
+                    emptyCaseID = caseChunk->id;
+                }
+                switchCaseBranch newSwitchCaseBranch;
+                newSwitchCaseBranch.comparisonValue = stmt->Cases[i]->Value;
+                newSwitchCaseBranch.destChunkID = emptyCaseID;
+                branchCases.push_back(newSwitchCaseBranch);
             }
         } else if (!stmt->Cases[i]->IsDefault) {
             switchCaseBranch newSwitchCaseBranch;
@@ -605,6 +634,46 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, in
     auto newJump = std::make_shared<jump>();
     newJump->destChunkID = switchChunk->id;
     return {remainingChunks, newJump, returnID};
+}
+
+// Throws a ParseError for the first label, in source order, that repeats an earlier label of
+// the same script or clashes with one of the script's auto-generated movement labels. Labels
+// of other top-level statements are left to the assembler, as in Go.
+static void checkScriptLabels(const std::map<int, std::shared_ptr<chunk>>& chunks, const std::string& scriptName, const Program* program)
+{
+    std::vector<const LabelStatement*> labelStmts;
+    for (const auto& [k, curChunk] : chunks) {
+        for (const Statement* stmt : curChunk->statements) {
+            if (auto* labelStmt = dynamic_cast<const LabelStatement*>(stmt)) {
+                labelStmts.push_back(labelStmt);
+            }
+        }
+    }
+    std::sort(labelStmts.begin(), labelStmts.end(), [](const LabelStatement* a, const LabelStatement* b) {
+        return std::tie(a->Token.LineNumber, a->Token.StartCharIndex) < std::tie(b->Token.LineNumber, b->Token.StartCharIndex);
+    });
+
+    std::set<std::string> movementLabels;
+    for (const std::unique_ptr<Statement>& stmt : program->TopLevelStatements) {
+        auto* movementStmt = dynamic_cast<const MovementStatement*>(stmt.get());
+        if (movementStmt != nullptr && movementStmt->Token.Type != MOVEMENT) {
+            const std::string& name = movementStmt->Name.Value;
+            if (name.substr(0, name.rfind("_Movement_")) == scriptName) {
+                movementLabels.insert(name);
+            }
+        }
+    }
+
+    std::set<std::string> userLabels;
+    for (const LabelStatement* labelStmt : labelStmts) {
+        const std::string& name = labelStmt->Name.Value;
+        if (movementLabels.count(name) > 0) {
+            throw NewParseError(labelStmt->Token, fmtSprintf("duplicate movement label '%s'. Choose a unique label that won't clash with the auto-generated movement labels", name.c_str()));
+        }
+        if (!userLabels.insert(name).second) {
+            throw NewParseError(labelStmt->Token, fmtSprintf("duplicate script label '%s'. Choose a unique label that won't clash with the auto-generated script labels", name.c_str()));
+        }
+    }
 }
 
 std::string Emitter::renderChunks(const std::map<int, std::shared_ptr<chunk>>& chunks, const std::string& scriptName, bool isGlobal, const std::set<std::string>& textLabels) const
@@ -650,6 +719,8 @@ std::string Emitter::renderChunks(const std::map<int, std::shared_ptr<chunk>>& c
             sb += "\n";
         }
     }
+    // Go only checks a label against the script's chunk labels and the texts.
+    checkScriptLabels(chunks, scriptName, program);
 
     // Render the labels of each chunk, followed by its body.
     // A label doesn't need to be rendered if nothing ever jumps

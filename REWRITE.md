@@ -7,8 +7,8 @@ same commit as the unit it describes.
 ## Goal
 
 Rewrite poryscript in C++ so decomp projects can build it from source with the
-compiler they already have. Language behaviour and CLI stay identical; the
-release is 4.0.0. The code must stay as simple and well-documented as the Go
+compiler they already have. Language behaviour and CLI stay identical, apart
+from the bug fixes of unit 2.3; the release is 4.0.0. The code must stay as simple and well-documented as the Go
 version.
 
 ## Ground rules
@@ -19,7 +19,9 @@ version.
   `src/goutil.h`/`.cpp`.
 - **C++17, standard library only**, plus one vendored JSON header and one
   vendored single-header test framework.
-- **Byte-identical output** to the Go binary is the acceptance gate.
+- **Byte-identical output** to the Go binary is the acceptance gate. Unit 2.2
+  passed it. From unit 2.3 on, output differs from Go where a fixed bug is
+  involved (see the bug lists and the CHANGELOG), and nowhere else.
 - **Go stays frozen at 3.6.x** (bug fixes only) until the final unit removes it.
 - Detailed C++ conventions live in `STYLE.md` (unit 0.1).
 
@@ -106,7 +108,7 @@ The Go packages stay where they are until unit 7.1.
 |---|---|---|
 | 2.1 | `main.cpp`: Go-`flag`-compatible argument parsing, config loading, file I/O in binary mode | done |
 | 2.2 | Differential run against real project corpora; fix any divergences | done |
-| 2.3 | Fix the parser and emitter bugs listed under "Go parser bugs to fix before 4.0.0". After 2.2, because the fixes change output and 2.2 compares against Go | todo |
+| 2.3 | Fix the parser and emitter bugs listed under "Go parser bugs to fix before 4.0.0". After 2.2, because the fixes change output and 2.2 compares against Go | done |
 | 2.4 | Release CI for Linux, macOS, Windows; same zip names and contents. Change the version that `-v` prints from `3.6.1` to `4.0.0` here | todo |
 
 ### Phase 3 — Refactor library (poryscript)
@@ -245,16 +247,17 @@ The Go packages stay where they are until unit 7.1.
 - **Negative `var_name_arg_position`**: Go panics with a stack trace and exit
   code 2. The port throws a `std::out_of_range`, which `main` reports as
   `PORYSCRIPT ERROR` (exit 1); its text comes from the standard library.
-- **Unchecked boolean operator as a right operand**: parser bug 3 lets
-  `if (flag(X) || flag(A) && flag(B) | flag(C)) { a }` through, and the emitter
-  then has no chunk for the right operand. Go panics with a nil dereference
-  (exit 2). The port throws a `std::runtime_error` from
-  `splitBooleanExpressionChunks`, which `main` reports as `PORYSCRIPT ERROR`
-  (exit 1).
+- **Unchecked boolean operator as a right operand**: Go lets
+  `if (flag(X) || flag(A) && flag(B) | flag(C)) { a }` through and then panics
+  with a nil dereference (exit 2). Since unit 2.3 the port's parser reports it
+  as an error, so the emitter never sees such an expression and has no check
+  of its own.
 - **Deep nesting overflows the stack.** Go's stacks grow; C++'s do not. With a
-  1 MB stack the parser segfaults at about 590 nested `if`s, 2,270 nested
-  parentheses in a condition, or 1,190 `||` terms; with 8 MB at about 4,800,
-  18,400 and 9,700 (g++ 11, `-O2`). Not measured on native Windows.
+  1 MB stack the parser segfaults at about 590 nested `if`s, 2,300 nested
+  parentheses in a condition, 4,400 `&&` terms, 1,130 `||` terms, or 745
+  alternating `A && B || A && B ...` groups; with 8 MB at about 4,800, 18,600,
+  over 25,000, 9,200 and about 6,000 (g++ 11, `-O2`). Not measured on native
+  Windows.
 - **A `Parser` is single-use after an error.** `breakStack` and
   `continueStack` are never reset, in Go or in C++. In Go the abandoned loop
   node stays alive; in C++ it has been freed, so calling `ParseProgram()` again
@@ -284,25 +287,26 @@ its behaviour too. Go 3.6.x stays as it is.
    - `flag(A) && (flag(B)) || flag(C)` parses as `A && (B || C)`.
 
    `A && B || C`, `A && B || C && D`, `(A) && B || C` and `A || B && C` parse
-   correctly. A fix must cover both forms.
+   correctly. A fix must cover both forms. Fixed in unit 2.3.
 2. **Text `poryswitch` loses the string type on the `_` fallback.** With
    `_: ascii"foo"` selected as the fallback, the text gets the `ascii`
-   terminator but an empty `StringType`.
+   terminator but an empty `StringType`. Fixed in unit 2.3.
 3. **Tokens that are never checked.** `flag(A) && flag(B) foo flag(C)` is
    accepted, with the token type `IDENT` stored as the operator. `switch (var(X) foo {` is
-   accepted with any token in place of `)`.
+   accepted with any token in place of `)`. Fixed in unit 2.3.
 4. **Duplicate `format()` parameter not reported.** The second unnamed
    parameter is not recorded as given, so
-   `format("a", 100, "TEST", fontId="...")` reports no duplicate.
+   `format("a", 100, "TEST", fontId="...")` reports no duplicate. Fixed in unit 2.3.
 5. **Error position for an unknown default font.** The error is reported at
-   line 0.
+   line 0. Fixed in unit 2.3.
 6. **Brace-form `poryswitch` cases fail inside `moves(...)`.**
    `moves(poryswitch(V) { A { up } })` fails with "expected movement command,
    but got '}' instead", because the closing token `)` is passed down into the
-   braced case (`parser.go:1005`). The colon form works.
+   braced case (`parser.go:1005`). The colon form works. Fixed in unit 2.3.
 7. **Typos in error messages** (lowest priority; changing them changes
    user-visible text and the parse-error fixtures): a mismatched quote in
-   ``Got '%s` instead``, and "mulplier" for "multiplier".
+   ``Got '%s` instead``, and "mulplier" for "multiplier". Not fixed: the Go
+   tests read the same fixtures, so this waits for unit 7.1.
 
 Items 1 to 4 and 6 were confirmed against real Go output; 5 and 7 by reading.
 
@@ -316,36 +320,39 @@ inside `script S { ... }`.
 
 1. **A `default` body is dropped when only empty cases follow it
    (miscompile).** `switch (var(V)) { default: foo case 2: }` emits `return`
-   and leaves `foo` unreachable (early return at `emitter.go:564`).
+   and leaves `foo` unreachable (early return at `emitter.go:564`). Fixed in unit 2.3.
 2. **Trailing empty cases run the `default` body (miscompile).**
    `switch (var(V)) { case 0: bar default: foo case 1: case 2: }` never lists
-   cases 1 and 2, so `V == 1` runs `foo`.
+   cases 1 and 2, so `V == 1` runs `foo`. Fixed in unit 2.3.
 3. **A `default` that shares a later case's body is processed twice**
    (`emitter.go:535`). `switch (var(V)) { default: case 2: if (flag(F)) { foo } MyLabel: bar }`
    emits the nested chunks twice, once as dead code. With a label in the body
-   the output is invalid (`MyLabel` defined twice).
+   the output is invalid (`MyLabel` defined twice). Fixed in unit 2.3.
 4. **Everything after `break` in a block is dropped, labels included.**
    `goto(Lost) while (flag(F)) { a break Lost: c }` is invalid (undefined
-   reference to `Lost`). Harmless when no label follows.
+   reference to `Lost`). Harmless when no label follows. Fixed in unit 2.3.
 5. **`continue` in `do...while` skips the condition.**
    `do { a if (flag(X)) { continue } b } while (flag(F))` jumps to the top of
    the body, not to the test. The README says `continue` "returns to the start
-   of the loop", so this may be intended.
+   of the loop", so this may be intended. Fixed in unit 2.3.
 6. **Autovar operands get line marker 0.** With line markers on,
    `if (specialvar(VAR_X, Foo) == 1) { a }` emits `# 0 "file"` before
    `compare` and no marker before the `specialvar` line, because the parser
    gives the operand token no line number. A `switch` on an autovar does the
-   same.
+   same. Fixed in unit 2.3.
 7. **The label-clash check is incomplete (invalid: symbol already defined).**
    It misses an implicit movement label (`applymovement(1, moves(up)) S_Movement_0: b`),
    another script's chunk label (`script S { a T_1: b } script T { if (flag(A)) { c } d }`),
    a script named like another script's chunk label
    (`script S { if (flag(A)) { a } b } script S_1 { c }`), and the same user
-   label written twice (`L: a L: b`).
+   label written twice (`L: a L: b`). Partly fixed in unit 2.3: a label that
+   repeats within its script or equals one of its implicit movement labels is
+   an error; clashes between different top-level statements are left to the
+   assembler.
 8. **An unchecked operator reaches the emitter** (parser bug 3).
    `if (flag(A) && flag(B) foo flag(C)) { a }` emits `goto S_-1`, which does
    not link. When the bad expression is the right operand of another `&&` or
-   `||`, Go panics; see "Known hazards". Fixing parser bug 3 removes both.
+   `||`, Go panics; see "Known hazards". Fixing parser bug 3 removes both. Fixed in unit 2.3.
 
 ## Differential run on real projects (unit 2.2)
 
@@ -371,8 +378,9 @@ from them to exercise text replacements. No source file changed as a result.
   precedence forms, the two `switch` `default` miscompiles, code after
   `break`, `continue` in `do...while`, and duplicate labels do not occur.
   A `default` sharing a later case's body occurs in 21 switches, all harmless
-  (no nested control flow or label in the body). Autovar line marker 0 occurs
-  367 times. `poryswitch` and string types are almost unused in the corpus,
+  (no nested control flow or label in the body). Autovar line marker 0 has
+  367 uses in source, 366 emitted (one is in a file that fails to compile in
+  both tools). `poryswitch` and string types are almost unused in the corpus,
   so they rest on the generated-input comparisons of units 1.8 and 1.9.
 - **Speed**: the totals are equal within noise (about 1 ms per file). Files
   with many `format()` calls are up to 1.6 times slower in C++ (11.9 ms

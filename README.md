@@ -288,7 +288,7 @@ As you can see, using `if` statements greatly simplifies writing scripts because
 Note the special keyword `elif`.  This is just the way Poryscript specifies an "else if". Many `elif` statements can be chained together.
 
 ### Boolean Expressions
-Compound boolean expressions are also supported. This means you can use the AND (`&&`) and OR (`||`) logical operators to combine expressions. For example:
+Compound boolean expressions are also supported. This means you can use the AND (`&&`) and OR (`||`) logical operators to combine expressions. `&&` binds tighter than `||`, as in C, and parentheses override this. For example:
 ```
     # Basic AND of two conditions.
     if (!defeated(TRAINER_MISTY) && var(VAR_TIME) != DAY) {
@@ -332,7 +332,7 @@ The `while` statement can also be written as an infinite loop by omitting the bo
     } while (var(VAR_RESULT) == 0)
 ```
 
-`break` can be used to break out of a loop, like many programming languages. Similary, `continue` returns to the start of the loop.
+`break` can be used to break out of a loop, like many programming languages. Similary, `continue` returns to the start of the loop. In a `do...while` loop, `continue` goes to the loop's condition check.
 
 ### Conditional Operators
 The condition operators have strict rules about what conditions they accept. The operand on the left side of the condition must be a `flag()`, `var()`, `defeated()`, or [AutoVar](#autovar-commands) check. They each have a different set of valid comparison operators, described below.

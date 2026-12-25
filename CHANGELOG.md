@@ -10,6 +10,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix bug where the list of valid fontIDs in the "unknown fontID" error message was printed in random order.
 - Fix bug where the end position of a raw string (`` `...` ``) included the character after the closing backtick (affects positions reported to the language server).
 - Fix bug where the end position of a number starting with `0`, such as `0x1F`, was one character short when the number was at the very end of a file (affects positions reported to the language server).
+- Fix bug where `||` was given higher precedence than `&&` in conditions like `a && b && c || d` and `a && (b) || c` (changes the output of existing scripts that use such conditions).
+- Fix bug where the body of a `switch` statement's `default` case was dropped when only empty cases came after it (changes the output of existing scripts).
+- Fix bug where empty cases at the end of a `switch` statement ran the `default` case instead of doing nothing (changes the output of existing scripts).
+- Fix bug where control flow and labels were emitted twice when the `default` case of a `switch` statement shared the body of a later case (changes the output of existing scripts, but not what they do).
+- Fix bug where labels after a `break` statement, or after a `continue` statement inside a `poryswitch`, were missing from the output (changes the output of existing scripts that have such labels).
+- Fix bug where `continue` in a `do...while` loop jumped to the start of the loop's body without checking the condition (changes the output of existing scripts that do this).
+- Fix bug where line markers were wrong or missing for AutoVar commands used in conditions and `switch` statements (changes the line markers in the output of existing scripts).
+- Fix bug where the string type, such as `ascii`, was lost when a `poryswitch` inside a `text` statement used the `_` case (changes the output of existing scripts that do this).
+- Fix bug where cases with curly braces couldn't be used in a `poryswitch` inside `moves()`.
+- Fix bug where any token was accepted in place of an operator or the closing `)` of a condition or `switch` value (such scripts used to compile and are now an error that names the unexpected token).
+- Fix bug where `format()` didn't report a duplicate `fontId` or `maxLineLength` when the first one was its second unnamed parameter (such scripts used to compile and are now an error).
+- Fix bug where some duplicate labels weren't reported: a label that is defined twice in the same script, or that clashes with one of that script's auto-generated movement labels, such as `MyScript_Movement_0` (such scripts used to compile and are now an error; most of them already failed in the assembler, but a label after a `break` statement used to be dropped and can now be a duplicate).
+- Fix bug where the error for an unknown default font in `format()` was reported at line 0.
 
 ## [3.6.1] - 2026-05-31
 ### Fixed

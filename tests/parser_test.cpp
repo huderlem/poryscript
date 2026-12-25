@@ -32,6 +32,18 @@ struct labelTest {
     bool isGlobal = false;
 };
 
+// parseErrorTest is a row of the tests for bugs that were fixed after the port.
+struct parseErrorTest {
+    std::string input;
+    std::string expectedMessage;
+    int expectedLineStart = 0;
+    int expectedLineEnd = 0;
+    int expectedCharStart = 0;
+    int expectedCharEnd = 0;
+    int expectedUtf8CharStart = 0;
+    int expectedUtf8CharEnd = 0;
+};
+
 static bool testScriptStatement(const Statement* s, const std::string& expectedName, const std::vector<commandArgs>& expectedCommandArgs);
 static bool testRawStatement(const Statement* s, const std::string& expectedValue);
 static void testConditionExpression(const OperatorExpression* expression, const Type& expectedType, const std::string& expectedOperand, const Type& expectedOperator, const std::string& expectedComparisonValue, ComparisonValueType expectedComparisonType);
@@ -51,6 +63,7 @@ static std::vector<std::filesystem::directory_entry> readDir(const std::string& 
 static void runParseErrorFixture(const std::string& dir);
 static ParseError parseExpectedError(const std::string& text);
 static std::string readFixture(const std::string& dir, const std::string& name);
+static void runParseErrorTests(const std::vector<parseErrorTest>& tests, const std::string& defaultFontID);
 
 TEST_CASE("TestScriptStatements")
 {
@@ -1583,6 +1596,408 @@ text MyText {
     REQUIRE(program->Texts.size() >= 1);
     std::string textValue = program->Texts[0].Value;
     CHECK(textValue == R"(Blah blah \m$)");
+}
+
+// Go 3.6.1 has a bug in each of the cases from here on, and gives other results.
+static void runParseErrorTests(const std::vector<parseErrorTest>& tests, const std::string& defaultFontID)
+{
+    for (const parseErrorTest& tt : tests) {
+        CAPTURE(tt.input);
+        Parser p(Lexer(tt.input), CommandConfig(), "font_config.json", defaultFontID, 0, {});
+        try {
+            p.ParseProgram();
+            FAIL_CHECK(fmtSprintf("expected error '%s', but no error occurred", tt.expectedMessage.c_str()));
+        } catch (const ParseError& e) {
+            CHECK(e.Message == tt.expectedMessage);
+            CHECK(std::string(e.what()) == fmtSprintf("line %d: %s", tt.expectedLineStart, tt.expectedMessage.c_str()));
+            CHECK(e.LineNumberStart == tt.expectedLineStart);
+            CHECK(e.LineNumberEnd == tt.expectedLineEnd);
+            CHECK(e.CharStart == tt.expectedCharStart);
+            CHECK(e.CharEnd == tt.expectedCharEnd);
+            CHECK(e.Utf8CharStart == tt.expectedUtf8CharStart);
+            CHECK(e.Utf8CharEnd == tt.expectedUtf8CharEnd);
+        }
+    }
+}
+
+// Go lets an "||" that follows "A && B && C" or "A && (B)" bind tighter than the "&&".
+TEST_CASE("AndOrPrecedence")
+{
+    struct test {
+        std::string expression;
+        std::string expected;
+    };
+    std::vector<test> tests = {
+        {"flag(A) && flag(B) && flag(C) || flag(D)", "(((FLAG(A) == TRUE) && (FLAG(B) == TRUE)) && (FLAG(C) == TRUE)) || (FLAG(D) == TRUE)"},
+        {"flag(A) && (flag(B)) || flag(C)", "((FLAG(A) == TRUE) && (FLAG(B) == TRUE)) || (FLAG(C) == TRUE)"},
+        {"flag(A) && flag(B) && flag(C) && flag(D) || flag(E)", "(((FLAG(A) == TRUE) && (FLAG(B) == TRUE)) && ((FLAG(C) == TRUE) && (FLAG(D) == TRUE))) || (FLAG(E) == TRUE)"},
+        {"flag(A) && flag(B) && flag(C) || flag(D) && flag(E)", "(((FLAG(A) == TRUE) && (FLAG(B) == TRUE)) && (FLAG(C) == TRUE)) || ((FLAG(D) == TRUE) && (FLAG(E) == TRUE))"},
+        {"flag(A) || flag(B) && flag(C) && flag(D) || flag(E)", "(FLAG(A) == TRUE) || ((((FLAG(B) == TRUE) && (FLAG(C) == TRUE)) && (FLAG(D) == TRUE)) || (FLAG(E) == TRUE))"},
+        {"flag(A) && (flag(B)) && flag(C) || flag(D)", "((FLAG(A) == TRUE) && ((FLAG(B) == TRUE) && (FLAG(C) == TRUE))) || (FLAG(D) == TRUE)"},
+        {"flag(A) && flag(B) && (flag(C)) || flag(D)", "(((FLAG(A) == TRUE) && (FLAG(B) == TRUE)) && (FLAG(C) == TRUE)) || (FLAG(D) == TRUE)"},
+        {"flag(A) && (flag(B) || flag(C)) || flag(D)", "((FLAG(A) == TRUE) && ((FLAG(B) == TRUE) || (FLAG(C) == TRUE))) || (FLAG(D) == TRUE)"},
+        {"flag(A) && (flag(B) || flag(C)) && flag(D) || flag(E)", "((FLAG(A) == TRUE) && (((FLAG(B) == TRUE) || (FLAG(C) == TRUE)) && (FLAG(D) == TRUE))) || (FLAG(E) == TRUE)"},
+        {"(flag(A) && flag(B) && flag(C) || flag(D)) && flag(E)", "((((FLAG(A) == TRUE) && (FLAG(B) == TRUE)) && (FLAG(C) == TRUE)) || (FLAG(D) == TRUE)) && (FLAG(E) == TRUE)"},
+        {"!(flag(A) && flag(B) && flag(C) || flag(D))", "(((FLAG(A) != TRUE) || (FLAG(B) != TRUE)) || (FLAG(C) != TRUE)) && (FLAG(D) != TRUE)"},
+        {"flag(A) && !(flag(B) && flag(C) && flag(D) || flag(E))", "(FLAG(A) == TRUE) && ((((FLAG(B) != TRUE) || (FLAG(C) != TRUE)) || (FLAG(D) != TRUE)) && (FLAG(E) != TRUE))"},
+        {"flag(A) && !(flag(B)) || flag(C)", "((FLAG(A) == TRUE) && (FLAG(B) != TRUE)) || (FLAG(C) == TRUE)"},
+        {"!(flag(A) && !(flag(B)) || flag(C))", "((FLAG(A) != TRUE) || (FLAG(B) == TRUE)) && (FLAG(C) != TRUE)"},
+        {"!(flag(A) && flag(B) && flag(C) && flag(D) || flag(E))", "(((FLAG(A) != TRUE) || (FLAG(B) != TRUE)) || ((FLAG(C) != TRUE) || (FLAG(D) != TRUE))) && (FLAG(E) != TRUE)"},
+        // Go parses these correctly, and their trees must stay the same.
+        {"flag(A) && flag(B) || flag(C)", "((FLAG(A) == TRUE) && (FLAG(B) == TRUE)) || (FLAG(C) == TRUE)"},
+        {"flag(A) && flag(B) || flag(C) && flag(D)", "((FLAG(A) == TRUE) && (FLAG(B) == TRUE)) || ((FLAG(C) == TRUE) && (FLAG(D) == TRUE))"},
+        {"(flag(A)) && flag(B) || flag(C)", "((FLAG(A) == TRUE) && (FLAG(B) == TRUE)) || (FLAG(C) == TRUE)"},
+        {"flag(A) || flag(B) && flag(C)", "(FLAG(A) == TRUE) || ((FLAG(B) == TRUE) && (FLAG(C) == TRUE))"},
+        {"flag(A) && flag(B) && flag(C) && flag(D)", "((FLAG(A) == TRUE) && (FLAG(B) == TRUE)) && ((FLAG(C) == TRUE) && (FLAG(D) == TRUE))"},
+        {"flag(A) && (flag(B)) && flag(C)", "(FLAG(A) == TRUE) && ((FLAG(B) == TRUE) && (FLAG(C) == TRUE))"},
+        {"flag(A) || flag(B) || flag(C)", "(FLAG(A) == TRUE) || ((FLAG(B) == TRUE) || (FLAG(C) == TRUE))"},
+        {"flag(A) && (flag(B) || flag(C)) && flag(D)", "(FLAG(A) == TRUE) && (((FLAG(B) == TRUE) || (FLAG(C) == TRUE)) && (FLAG(D) == TRUE))"},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.expression);
+        std::string input = "script S { if (" + tt.expression + ") { a } while (" + tt.expression + ") { b } do { c } while (" + tt.expression + ") }";
+        std::unique_ptr<Program> program = Parser(Lexer(input), CommandConfig(), "", "", 0, {}).ParseProgram();
+        auto* scriptStmt = dynamic_cast<const ScriptStatement*>(program->TopLevelStatements[0].get());
+        REQUIRE(scriptStmt != nullptr);
+        REQUIRE(scriptStmt->Body->Statements.size() == 3);
+        auto* ifStmt = dynamic_cast<const IfStatement*>(scriptStmt->Body->Statements[0].get());
+        REQUIRE(ifStmt != nullptr);
+        CHECK(ifStmt->Consequence->Expression->String() == tt.expected);
+        auto* whileStmt = dynamic_cast<const WhileStatement*>(scriptStmt->Body->Statements[1].get());
+        REQUIRE(whileStmt != nullptr);
+        CHECK(whileStmt->Consequence->Expression->String() == tt.expected);
+        auto* doWhileStmt = dynamic_cast<const DoWhileStatement*>(scriptStmt->Body->Statements[2].get());
+        REQUIRE(doWhileStmt != nullptr);
+        CHECK(doWhileStmt->Consequence->Expression->String() == tt.expected);
+    }
+}
+
+// Go leaves StringType empty when the '_' case is used.
+TEST_CASE("TextPoryswitchFallbackStringType")
+{
+    struct test {
+        std::string cases;
+        std::string expectedValue;
+        std::string expectedStringType;
+    };
+    std::vector<test> tests = {
+        {R"(B: "x" _: ascii"foo")", "foo\\0", "ascii"},
+        {R"(_ { custom"foo" } B: ascii"x")", "foo", "custom"},
+        {R"(B: ascii"x" _: "foo")", "foo$", ""},
+        {R"(A: "foo" _: ascii"x")", "foo$", ""},
+        {R"(A: braille"foo" _: ascii"x")", "foo$", "braille"},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.cases);
+        std::string input = "text T { poryswitch(V) { " + tt.cases + " } }";
+        std::unique_ptr<Program> program = Parser(Lexer(input), CommandConfig(), "", "", 0, {{"V", "A"}}).ParseProgram();
+        REQUIRE(program->Texts.size() == 1);
+        CHECK(program->Texts[0].Value == tt.expectedValue);
+        CHECK(program->Texts[0].StringType == tt.expectedStringType);
+    }
+}
+
+// Go accepts any token in place of these parentheses.
+TEST_CASE("MissingClosingParenthesis")
+{
+    std::vector<parseErrorTest> tests = {
+        {
+            R"(
+script S {
+	if (flag(é) && flag(B) foo flag(C)) {
+		a
+	}
+}
+)",
+            "expected ')', '&&', or '||' after boolean expression, but got 'foo' instead", 3, 3, 25, 28, 24, 27,
+        },
+        {
+            R"(
+script S {
+	if (flag(A) && flag(B) foo {
+		a
+	}
+}
+)",
+            "expected ')', '&&', or '||' after boolean expression, but got 'foo' instead", 3, 3, 24, 27, 24, 27,
+        },
+        {
+            R"(
+script S {
+	if (flag(A) && flag(B) && flag(C) | flag(D)) {
+		a
+	}
+}
+)",
+            "expected ')', '&&', or '||' after boolean expression, but got '|' instead", 3, 3, 35, 36, 35, 36,
+        },
+        {
+            R"(
+script S {
+	if (flag(X) || flag(A) && flag(B) | flag(C)) {
+		a
+	}
+}
+)",
+            "expected ')', '&&', or '||' after boolean expression, but got '|' instead", 3, 3, 35, 36, 35, 36,
+        },
+        {
+            R"(
+script S {
+	if (flag(X) && (flag(A) && flag(B) foo flag(C))) {
+		a
+	}
+}
+)",
+            "missing closing ')' for nested boolean expression", 3, 3, 16, 39, 16, 39,
+        },
+        {
+            R"(
+script S {
+	if (flag(A) foo {
+		a
+	}
+}
+)",
+            "expected ')', '&&', or '||' after boolean expression, but got 'foo' instead", 3, 3, 13, 16, 13, 16,
+        },
+        {
+            R"(
+script S {
+	if (!(flag(A)) foo {
+		a
+	}
+}
+)",
+            "expected ')', '&&', or '||' after boolean expression, but got 'foo' instead", 3, 3, 16, 19, 16, 19,
+        },
+        {
+            R"(
+script S {
+	if (flag(A)) {
+		a
+	} elif (flag(A)
+		&& flag(B) foo {
+		a
+	}
+}
+)",
+            "expected ')', '&&', or '||' after boolean expression, but got 'foo' instead", 6, 6, 13, 16, 13, 16,
+        },
+        {
+            R"PORY(
+script S {
+	while (flag(A) == true ")" {
+		a
+	}
+}
+)PORY",
+            "expected ')', '&&', or '||' after boolean expression, but got ')' instead", 3, 3, 24, 27, 24, 27,
+        },
+        {
+            R"(
+script S {
+	do {
+		a
+	} while (flag(A) foo
+}
+)",
+            "expected ')', '&&', or '||' after boolean expression, but got 'foo' instead", 5, 5, 18, 21, 18, 21,
+        },
+        {
+            R"(
+script S {
+	é switch (var(X) foo {
+		case 1: a
+	}
+}
+)",
+            "missing closing parenthesis of switch statement value. Got 'foo' instead", 3, 3, 19, 22, 18, 21,
+        },
+        {
+            R"(
+script S {
+	switch (var(X) {
+		case 1: a
+	}
+}
+)",
+            "missing closing parenthesis of switch statement value. Got '{' instead", 3, 3, 16, 17, 16, 17,
+        },
+        {
+            R"(
+script S {
+	if (flag(A)
+		&& flag(B)
+		&& flag(é) flag(D)) {
+		a
+	}
+}
+)",
+            "expected ')', '&&', or '||' after boolean expression, but got 'flag' instead", 5, 5, 14, 18, 13, 17,
+        },
+        {
+            R"(
+script S {
+	if (!var(A) == 1) {
+		a
+	}
+}
+)",
+            "expected ')', '&&', or '||' after boolean expression, but got '==' instead", 3, 3, 13, 15, 13, 15,
+        },
+        {
+            R"(
+script S {
+	if (flag(A) = TRUE) {
+		a
+	}
+}
+)",
+            "expected ')', '&&', or '||' after boolean expression, but got '=' instead", 3, 3, 13, 14, 13, 14,
+        },
+        {
+            R"(
+script S {
+	if ((var(A)) == 1) {
+		a
+	}
+}
+)",
+            "expected ')', '&&', or '||' after boolean expression, but got '==' instead", 3, 3, 14, 16, 14, 16,
+        },
+        {
+            R"(
+script S {
+	if (flag(A) {
+		a
+	}
+}
+)",
+            "expected ')', '&&', or '||' after boolean expression, but got '{' instead", 3, 3, 13, 14, 13, 14,
+        },
+        {
+            R"(
+script S {
+	do {
+		a
+	} while (flag(A)
+	}
+}
+)",
+            "expected ')', '&&', or '||' after boolean expression, but got '}' instead", 6, 6, 1, 2, 1, 2,
+        },
+        {
+            R"(
+script S {
+	switch (var(X)
+		foo {
+		case 1: a
+	}
+}
+)",
+            "missing closing parenthesis of switch statement value. Got 'foo' instead", 4, 4, 2, 5, 2, 5,
+        },
+    };
+    runParseErrorTests(tests, "");
+}
+
+// Go doesn't notice that the second unnamed parameter is given again by name.
+TEST_CASE("DuplicateUnnamedFormatParameter")
+{
+    std::vector<parseErrorTest> tests = {
+        {
+            R"(
+text T {
+	format("é", 100, "TEST", fontId="TEST")
+}
+)",
+            "duplicate parameter 'fontId'", 3, 3, 27, 33, 26, 32,
+        },
+        {
+            R"(
+text T {
+	format("a", "TEST", 100, maxLineLength=50)
+}
+)",
+            "duplicate parameter 'maxLineLength'", 3, 3, 26, 39, 26, 39,
+        },
+        {
+            R"(
+text T {
+	format("a", 100, "TEST", numLines=2, maxLineLength=50)
+}
+)",
+            "duplicate parameter 'maxLineLength'", 3, 3, 38, 51, 38, 51,
+        },
+        {
+            R"(
+text T {
+	format("a", "TEST", 100, numLines=2, fontId="TEST")
+}
+)",
+            "duplicate parameter 'fontId'", 3, 3, 38, 44, 38, 44,
+        },
+    };
+    runParseErrorTests(tests, "");
+}
+
+// Go reports an unknown default font at line 0.
+TEST_CASE("UnknownDefaultFontPosition")
+{
+    std::vector<parseErrorTest> tests = {
+        {
+            R"(
+text T {
+	format("a")
+}
+)",
+            "unknown fontID 'nope' used in format(). List of valid fontIDs are '[1_latin_frlg 1_latin_rse]'", 3, 3, 1, 7, 1, 7,
+        },
+        {
+            R"(
+script S {
+	msgbox("é", format("a",
+		numLines=2))
+}
+)",
+            "unknown fontID 'nope' used in format(). List of valid fontIDs are '[1_latin_frlg 1_latin_rse]'", 3, 3, 14, 20, 13, 19,
+        },
+        {
+            R"(
+text T {
+	format("a", "nope")
+}
+)",
+            "unknown fontID 'nope' used in format(). List of valid fontIDs are '[1_latin_frlg 1_latin_rse]'", 3, 3, 13, 19, 13, 19,
+        },
+    };
+    runParseErrorTests(tests, "nope");
+}
+
+// Go fails with "expected movement command, but got '}' instead".
+TEST_CASE("PoryswitchBracesInMoves")
+{
+    struct test {
+        std::string movements;
+        std::vector<std::string> expected;
+    };
+    std::vector<test> tests = {
+        {"poryswitch(V) { A { up } }", {"up"}},
+        {"a poryswitch(V) { B { x } A { up * 2, down } _ { y } } b", {"a", "up", "up", "down", "b"}},
+        {"poryswitch(V) { B { x } _ { } } b", {"b"}},
+        {"poryswitch(V) { A { up poryswitch(V) { A { left } } poryswitch(V) { A: right } down } B: x }", {"up", "left", "right", "down"}},
+        {"poryswitch(V) { A: poryswitch(V) { A { up down } } B { x } }", {"up", "down"}},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.movements);
+        // The same movements must also work in a movement statement, as they do in Go.
+        std::string input = "script S { applymovement(1, moves(" + tt.movements + "), 2) } movement M { " + tt.movements + " }";
+        std::unique_ptr<Program> program = Parser(Lexer(input), CommandConfig(), "", "", 0, {{"V", "A"}}).ParseProgram();
+        REQUIRE(program->TopLevelStatements.size() == 3);
+        testMovement(program->TopLevelStatements[1].get(), "M", tt.expected);
+        testMovement(program->TopLevelStatements[2].get(), "S_Movement_0", tt.expected);
+    }
 }
 
 }  // namespace poryscript

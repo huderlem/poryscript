@@ -53,6 +53,8 @@ bool leafExpressionBranch::renderBranchConditions(std::string& sb, const std::st
 {
     registerJumpChunk(truthyDest.id);
     if (preambleStatement != nullptr) {
+        // Go emits no line marker for this command.
+        tryEmitLineMarker(sb, preambleStatement->Token, enableLineMarkers, inputFilepath);
         sb += renderCommandStatement(preambleStatement);
     }
     renderBranchComparison(sb, truthyDest, scriptName, enableLineMarkers, inputFilepath);

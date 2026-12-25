@@ -53,6 +53,7 @@ this->returnID = newChunk->id;
 - Carry over every Go comment verbatim, and add none. Most Go functions have no doc comment, and inventing them is how a port turns into slop.
 - A Go doc comment goes on the header declaration. For a `static` function, it goes on the definition in the `.cpp`. An override carries the comment Go has on that method, or none.
 - The only added comments are the ones this guide prescribes: the internal-section marker, `FromJson` doc lines, notes about recorded divergences, the doc comments in `goutil.h`/`.cpp` and `unicode_tables.h`, which name the Go function or table matched and any limit, and test comments that record where expected values came from (such as the Go version) or why a case exists.
+- A bug that Go 3.6 has and the C++ fixes (unit 2.3 and later) gets one comment line at each fix site, starting with `Go` and saying what Go does there: `// Go accepts any token here.` Change the ported code as little as possible around it. A function or type the fix needs that Go doesn't have sits just above its first user and has one doc comment, as a Go function would; the reasons behind its code go in that comment, not inside it.
 
 ## Formatting
 
@@ -233,7 +234,7 @@ ParseError::ParseError(const Token& tok1, const Token& tok2, const std::string& 
 }
 ```
 
-- The parser, and the emitter's duplicate-label check in `chunk.renderStatements`, `throw NewParseError(...)` wherever Go returns one. The `error` result disappears from the signature.
+- The parser, and the emitter's duplicate-label check in `chunk.renderStatements`, `throw NewParseError(...)` wherever Go returns one. The emitter's `checkScriptLabels`, which Go doesn't have, throws one too. The `error` result disappears from the signature.
 - Position-less errors that Go passes up to `main` throw a `std::runtime_error` with Go's message: the emitter's "could not emit ..." errors, and the lexer's invalid UTF-8 `panic`. The latter is a recorded change: Go panicked and exited 2; C++ prints `PORYSCRIPT ERROR: ...` and returns 1.
 - `main` catches `const std::exception& e` once, around everything but the `_WIN32` calls that set binary mode, prints `PORYSCRIPT ERROR: ` + `e.what()`, and returns 1. pls catches `const ParseError&` to read the position fields, then `const std::exception&` for the errors without a position.
 - The errors that `main.go` handles with `log.Fatalf("PORYSCRIPT ERROR: ...")` are thrown too, as a `std::runtime_error` with the text after that prefix. So the functions in `main.cpp` return no errors, and only `main` prints them.
@@ -256,7 +257,7 @@ if (std::optional<ParseError> err = expectPeek(IDENT)) {
 }
 ```
 
-At the two call sites that return `err` itself, write `throw *err;`. Never catch an exception except in `main`, pls's handlers and tests, and the one `catch (const std::regex_error& e)` in `compileReplacements`, which rethrows it as a `std::runtime_error`. No other exception types, except what `at()` throws (see "Containers and strings"). That is the first of two places where a Go panic on user input becomes a thrown exception. The second is a nil `linkChunk` in `splitBooleanExpressionChunks`, which throws a `std::runtime_error`.
+At the two call sites that return `err` itself, write `throw *err;`. Never catch an exception except in `main`, pls's handlers and tests, and the one `catch (const std::regex_error& e)` in `compileReplacements`, which rethrows it as a `std::runtime_error`. No other exception types, except what `at()` throws (see "Containers and strings"). That is the only place where a Go panic on user input becomes a thrown exception.
 
 ## Go standard library
 
@@ -279,7 +280,7 @@ At the two call sites that return `err` itself, write `throw *err;`. Never catch
 
 ## Tests
 
-- One `tests/<name>_test.cpp` per Go test file, using doctest, plus tests for code with no Go counterpart (`json11_test.cpp`, `goutil_test.cpp`). `make check` builds and runs them all. Each Go `TestX` becomes `TEST_CASE("TestX")`, with the same name and order. A case with no Go counterpart goes after the ported ones, and its name has no `Test` prefix (`InvalidUtf8`). In `goutil_test.cpp`, cases are named after the function they test. Test bodies are inside `namespace poryscript`. A row struct that a helper's declaration needs (`commandArgs`, `labelTest`) sits at the top of the file, above the `static` declarations.
+- One `tests/<name>_test.cpp` per Go test file, using doctest, plus tests for code with no Go counterpart (`json11_test.cpp`, `goutil_test.cpp`). `make check` builds and runs them all. Each Go `TestX` becomes `TEST_CASE("TestX")`, with the same name and order. A case with no Go counterpart goes after the ported ones, and its name has no `Test` prefix (`InvalidUtf8`). A test for a bug fixed after the port follows the same rule, is named after the bug (`AndOrPrecedence`), and never goes in `tests/fixtures/` while the Go tests read it. In `goutil_test.cpp`, cases are named after the function they test. Test bodies are inside `namespace poryscript`. A row struct that a helper's declaration needs (`commandArgs`, `labelTest`) sits at the top of the file, above the `static` declarations.
 - `tests/main.cpp` is just `#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN` followed by `#include "doctest.h"`. That is the one `#define` outside `vendor/`. The only `#ifdef`s are `_WIN32` in `main.cpp`: one for the headers and one for the calls that set binary mode. A test whose expected text depends on the platform puts just that check in `#ifndef _WIN32`, with a looser check in the `#else`.
 - Tests run from the repo root, and fixture paths are rewritten relative to it (`"../font_config.json"` becomes `"font_config.json"`).
 - Fixture directories are listed with `std::filesystem`, sorted by filename, as Go's `os.ReadDir` does. Only tests use it, so building poryscript never needs the extra library (`-lstdc++fs`, `-lc++fs`) that GCC 8 and libc++ 8 want for it.

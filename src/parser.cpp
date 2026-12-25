@@ -881,7 +881,7 @@ std::tuple<std::string, std::string> Parser::parsePoryswitchTextStatement()
     Token startToken = curToken;
     auto [switchCase, switchValue] = parsePoryswitchHeader();
     auto [cases, strTypeCases] = parsePoryswitchTextCases();
-    std::string strTypeValue = strTypeCases[switchValue];
+    std::string strTypeValue;
     std::string strValue;
     auto it = cases.find(switchValue);
     if (it == cases.end()) {
@@ -892,6 +892,8 @@ std::tuple<std::string, std::string> Parser::parsePoryswitchTextStatement()
     }
     if (it != cases.end()) {
         strValue = it->second;
+        // Go looks up switchValue here, which has no string type when the '_' case was used.
+        strTypeValue = strTypeCases[it->first];
     }
     return {strValue, strTypeValue};
 }
@@ -924,7 +926,8 @@ static std::vector<Token> parseMovementValue(Parser* p, bool allowMultiple, cons
     while (p->curToken.Type != closingToken) {
         if (p->curToken.Type == PORYSWITCH) {
             std::vector<Token> poryswitchCommands = p->parsePoryswitchListStatement([&](Parser* p, bool allowMultiple) {
-                return parseMovementValue(p, allowMultiple, closingToken);
+                // Go always passes closingToken, so a braced case inside moves() never finds its end.
+                return parseMovementValue(p, allowMultiple, allowMultiple ? RBRACE : closingToken);
             });
             movementCommands.insert(movementCommands.end(), poryswitchCommands.begin(), poryswitchCommands.end());
         } else if (p->curToken.Type == IDENT) {
@@ -1224,6 +1227,8 @@ static const std::set<std::string> namedParameters = {
 
 std::tuple<Token, std::string, std::string> Parser::parseFormatStringOperator()
 {
+    // Go leaves this empty until a font id is given, so an unknown default font is reported at line 0.
+    Token fontIdToken = curToken;
     if (std::optional<ParseError> err = expectPeek(LPAREN)) {
         throw NewRangeParseError(curToken, peekToken, "format operator must begin with an open parenthesis '('");
     }
@@ -1241,7 +1246,6 @@ std::tuple<Token, std::string, std::string> Parser::parseFormatStringOperator()
     Token textToken = curToken;
     textToken.Literal = applyTextReplacements(textToken.Literal);
     std::string fontID;
-    Token fontIdToken;
     if (!fonts.has_value()) {
         auto [fc, err] = LoadFontConfig(fontConfigFilepath);
         if (!err.empty() && enableEnvironmentErrors) {
@@ -1284,6 +1288,8 @@ std::tuple<Token, std::string, std::string> Parser::parseFormatStringOperator()
                     int64_t num = 0;
                     std::tie(num, std::ignore) = strconvParseInt(curToken.Literal);
                     maxLineLength = int(num);
+                    // Go doesn't record the second unnamed parameter, so it misses a duplicate.
+                    specifiedParams.insert(formatParamMaxLineLength);
                 }
             } else {
                 nextToken();
@@ -1298,6 +1304,8 @@ std::tuple<Token, std::string, std::string> Parser::parseFormatStringOperator()
                     }
                     fontID = curToken.Literal;
                     fontIdToken = curToken;
+                    // Go doesn't record the second unnamed parameter, so it misses a duplicate.
+                    specifiedParams.insert(formatParamFontId);
                 }
             }
             expectingNamedParam = peekTokenIs(COMMA);
@@ -1480,6 +1488,10 @@ std::tuple<std::unique_ptr<DoWhileStatement>, impData> Parser::parseDoWhileState
     }
 
     auto [boolExpression, expressionImpData] = parseBooleanExpression(false, false, scriptName);
+    // Go accepts any token here.
+    if (curToken.Type != RPAREN) {
+        throw NewParseError(curToken, fmtSprintf("expected ')', '&&', or '||' after boolean expression, but got '%s' instead", curToken.Literal.c_str()));
+    }
     resultImpData.add(expressionImpData);
     expression->Expression = std::move(boolExpression);
     statement->Consequence = std::move(expression);
@@ -1545,9 +1557,15 @@ std::tuple<std::unique_ptr<SwitchStatement>, std::unique_ptr<CommandStatement>, 
             nextToken();
         }
         nextToken();
+        // Go accepts any token here.
+        if (curToken.Type != RPAREN) {
+            throw NewParseError(curToken, fmtSprintf("missing closing parenthesis of switch statement value. Got '%s' instead", curToken.Literal.c_str()));
+        }
         operandToken.Literal = stringsJoin(parts, " ");
         statement->Operand = operandToken;
     } else {
+        // Go leaves the operand's position empty, so its line marker says line 0.
+        statement->Operand = preambleStatement->Token;
         statement->Operand.Type = IDENT;
         statement->Operand.Literal = *autoVarOperand;
         if (std::optional<ParseError> err = expectPeek(RPAREN)) {
@@ -1630,6 +1648,10 @@ std::tuple<std::unique_ptr<ConditionExpression>, impData> Parser::parseCondition
             throw NewRangeParseError(curToken, peekToken, "missing '(' to start boolean expression");
         }
         auto [boolExpression, expressionImpData] = parseBooleanExpression(false, false, scriptName);
+        // Go accepts any token here.
+        if (curToken.Type != RPAREN) {
+            throw NewParseError(curToken, fmtSprintf("expected ')', '&&', or '||' after boolean expression, but got '%s' instead", curToken.Literal.c_str()));
+        }
         resultImpData.add(expressionImpData);
         expression->Expression = std::move(boolExpression);
     }
@@ -1730,21 +1752,23 @@ std::tuple<std::unique_ptr<BooleanExpression>, impData> Parser::parseRightSideEx
         grouped->Left = std::move(left);
         grouped->Operator = op;
         grouped->Right = std::move(right);
-        if (curToken.Literal == RPAREN) {
-            return {std::move(grouped), resultImpData};
+        if (curToken.Type == AND) {
+            // Go parses the whole rest of the expression as the right side of this '&&', even past a '||'.
+            auto [next, nextImpData] = parseBooleanExpression(true, negated, scriptName);
+            resultImpData.add(nextImpData);
+            auto [rest, restImpData] = parseRightSideExpression(std::move(next), true, negated, scriptName);
+            resultImpData.add(restImpData);
+            auto binaryExpression = std::make_unique<BinaryExpression>();
+            binaryExpression->Left = std::move(grouped);
+            binaryExpression->Operator = op;
+            binaryExpression->Right = std::move(rest);
+            grouped = std::move(binaryExpression);
         }
-        op = curToken.Type;
-        if (negated) {
-            op = getNegatedBooleanOperator(curToken.Type);
-        }
-        auto binaryExpression = std::make_unique<BinaryExpression>();
-        binaryExpression->Left = std::move(grouped);
-        binaryExpression->Operator = op;
-        auto [boolExpression, exprImpData] = parseBooleanExpression(false, negated, scriptName);
+        auto [boolExpression, exprImpData] = parseRightSideExpression(std::move(grouped), single, negated, scriptName);
         resultImpData.add(exprImpData);
-        binaryExpression->Right = std::move(boolExpression);
-        return {std::move(binaryExpression), resultImpData};
-    } else if (curToken.Type == OR) {
+        return {std::move(boolExpression), resultImpData};
+    } else if (curToken.Type == OR && !single) {
+        // Go ignores single here, so the right side of an '&&' could take in a following '||'.
         Type op = curTokenType;
         auto [right, exprImpData] = parseBooleanExpression(false, negated, scriptName);
         resultImpData.add(exprImpData);
@@ -1804,6 +1828,8 @@ std::tuple<std::unique_ptr<OperatorExpression>, impData> Parser::parseLeafBoolea
         impData autoVarImpData;
         std::tie(autoVarOperand, preambleStatement, autoVarImpData) = expectPeekVarOrAutoVar(scriptName);
         operatorExpression->Type = VAR;
+        // Go leaves the operand's position empty, so its line marker says line 0.
+        operatorExpression->Operand = preambleStatement->Token;
         operatorExpression->Operand.Type = IDENT;
         operatorExpression->Operand.Literal = *autoVarOperand;
         operatorExpression->PreambleStatement = std::move(preambleStatement);

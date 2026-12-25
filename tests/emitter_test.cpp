@@ -4,7 +4,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
-#include <stdexcept>
+#include <optional>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -30,11 +30,19 @@ struct fixtureOptions {
     std::map<std::string, std::string> switches;
 };
 
+// emitTest is a row of the tests for bugs that were fixed after the port.
+struct emitTest {
+    std::string input;
+    std::string expected;
+    std::string expectedOptimized;
+};
+
 static std::vector<std::filesystem::directory_entry> readDir(const std::string& dir);
 static void runEmitFixture(const std::string& dir);
 static fixtureOptions parseFixtureOptions(const std::string& text);
 static std::string readFixture(const std::string& dir, const std::string& name);
 static void compareOutput(const std::string& name, const std::string& expected, const std::string& result);
+static void runEmitTests(const std::vector<emitTest>& tests, const std::string& inputFilepath);
 
 // The emitter test cases live in tests/fixtures/emitter, one directory per
 // case, so that the Go and C++ implementations are checked against the same
@@ -243,29 +251,1775 @@ script S {
     }
 }
 
-// The parser accepts any token as the operator after "A && B". Go panics when
-// such an expression is the right side of another one, and C++ throws.
-TEST_CASE("InvalidBooleanOperator")
+// Go 3.6.1 has a bug in each of the cases from here on, and gives other results.
+static void runEmitTests(const std::vector<emitTest>& tests, const std::string& inputFilepath)
 {
-    std::vector<std::string> inputs = {
-        "script S { if (flag(X) || flag(A) && flag(B) | flag(C)) { a } }",
-        "script S { if (flag(X) && (flag(A) && flag(B) foo flag(C))) { a } }",
+    CommandConfig newCommandConfig;
+    newCommandConfig.AutoVarCommands = {
+        {"specialvar", {"", 0}},
+        {"checkitem", {"VAR_RESULT", std::nullopt}},
+        {"getpartysize", {"VAR_RESULT", std::nullopt}},
     };
-    for (const std::string& input : inputs) {
-        CAPTURE(input);
-        std::unique_ptr<Program> program = Parser(Lexer(input), CommandConfig(), "", "", 0, {}).ParseProgram();
+    for (const emitTest& tt : tests) {
+        CAPTURE(tt.input);
+        std::unique_ptr<Program> program = Parser(Lexer(tt.input), newCommandConfig, "", "", 0, {{"V", "X"}}).ParseProgram();
+        CHECK(Emitter(program.get(), false, true, inputFilepath).Emit() == tt.expected);
+        CHECK(Emitter(program.get(), true, true, inputFilepath).Emit() == tt.expectedOptimized);
+    }
+}
+
+// Go emits only a return for the first of these, and leaves out the default body.
+TEST_CASE("SwitchDefaultBeforeEmptyCases")
+{
+    std::vector<emitTest> tests = {
+        {
+            R"(
+script S {
+	switch (var(V)) {
+		default: foo
+		case 2:
+	}
+}
+)",
+            R"(S::
+	switch V
+	case 2, S_3
+	foo
+	return
+
+S_3:
+	return
+
+)",
+            R"(S::
+	switch V
+	case 2, S_3
+	foo
+	return
+
+S_3:
+	return
+
+)",
+        },
+        {
+            R"(
+script S {
+	switch (var(V)) {
+		default:
+			if (flag(F)) {
+				foo
+			}
+			L: bar
+		case 2:
+		case 3:
+	}
+	after
+}
+)",
+            R"(S::
+	goto S_2
+
+S_1:
+	after
+	return
+
+S_2:
+	switch V
+	case 2, S_1
+	case 3, S_1
+	goto S_6
+
+S_4:
+L:
+	bar
+	goto S_1
+
+S_5:
+	foo
+	goto S_4
+
+S_6:
+	goto_if_set F, S_5
+	goto S_4
+
+)",
+            R"(S::
+	switch V
+	case 2, S_1
+	case 3, S_1
+	goto_if_set F, S_5
+S_4:
+L:
+	bar
+S_1:
+	after
+	return
+
+S_5:
+	foo
+	goto S_4
+
+)",
+        },
+        {
+            R"(
+script S {
+	switch (var(V)) {
+		default:
+		case 2:
+	}
+	after
+}
+)",
+            R"(S::
+	goto S_2
+
+S_1:
+	after
+	return
+
+S_2:
+	goto S_1
+
+)",
+            R"(S::
+	after
+	return
+
+)",
+        },
+    };
+    runEmitTests(tests, "");
+}
+
+// Go leaves the trailing empty cases out, so they run the default body.
+TEST_CASE("SwitchEmptyCasesAfterDefault")
+{
+    std::vector<emitTest> tests = {
+        {
+            R"(
+script S {
+	switch (var(V)) {
+		case 0: bar
+		default: foo
+		case 1:
+		case 2:
+	}
+}
+)",
+            R"(S::
+	switch V
+	case 0, S_2
+	case 1, S_4
+	case 2, S_4
+	goto S_3
+
+S_2:
+	bar
+	return
+
+S_3:
+	foo
+	return
+
+S_4:
+	return
+
+)",
+            R"(S::
+	switch V
+	case 0, S_2
+	case 1, S_4
+	case 2, S_4
+	foo
+	return
+
+S_2:
+	bar
+	return
+
+S_4:
+	return
+
+)",
+        },
+        {
+            R"(
+script S {
+	switch (var(V)) {
+		case 0:
+		default: foo
+		case 1:
+	}
+	after
+}
+)",
+            R"(S::
+	goto S_2
+
+S_1:
+	after
+	return
+
+S_2:
+	switch V
+	case 0, S_3
+	case 1, S_1
+S_3:
+	foo
+	goto S_1
+
+)",
+            R"(S::
+	switch V
+	case 0, S_3
+	case 1, S_1
+S_3:
+	foo
+S_1:
+	after
+	return
+
+)",
+        },
+        {
+            R"(
+script S {
+	while (flag(W)) {
+		switch (var(V)) {
+			case 0:
+			default:
+			case 1: foo
+			case 2:
+		}
+	}
+}
+)",
+            R"(S::
+S_1:
+	goto S_3
+
+S_2:
+	goto S_4
+
+S_3:
+	goto_if_set W, S_2
+	return
+
+S_4:
+	switch V
+	case 0, S_5
+	case 1, S_5
+	case 2, S_1
+S_5:
+	foo
+	goto S_1
+
+)",
+            R"(S::
+S_1:
+	goto_if_set W, S_2
+	return
+
+S_2:
+	switch V
+	case 0, S_5
+	case 1, S_5
+	case 2, S_1
+S_5:
+	foo
+	goto S_1
+
+)",
+        },
+        {
+            R"(
+script S {
+	switch (var(V)) {
+		case 0: bar
+		default:
+		case 1:
+	}
+	after
+}
+)",
+            R"(S::
+	goto S_2
+
+S_1:
+	after
+	return
+
+S_2:
+	switch V
+	case 0, S_3
+	goto S_1
+
+S_3:
+	bar
+	goto S_1
+
+)",
+            R"(S::
+	switch V
+	case 0, S_3
+S_1:
+	after
+	return
+
+S_3:
+	bar
+	goto S_1
+
+)",
+        },
+    };
+    runEmitTests(tests, "");
+}
+
+// Go emits the chunks nested in the shared body twice.
+TEST_CASE("SwitchDefaultSharesCaseBody")
+{
+    std::vector<emitTest> tests = {
+        {
+            R"(
+script S {
+	switch (var(V)) {
+		default:
+		case 2:
+			if (flag(F)) {
+				foo
+			}
+			MyLabel: bar
+	}
+}
+)",
+            R"(S::
+	switch V
+	case 2, S_2
+S_2:
+	goto S_5
+
+S_3:
+MyLabel:
+	bar
+	return
+
+S_4:
+	foo
+	goto S_3
+
+S_5:
+	goto_if_set F, S_4
+	goto S_3
+
+)",
+            R"(S::
+	switch V
+	case 2, S_2
+S_2:
+	goto_if_set F, S_4
+S_3:
+MyLabel:
+	bar
+	return
+
+S_4:
+	foo
+	goto S_3
+
+)",
+        },
+        {
+            R"(
+script S {
+	switch (var(V)) {
+		case 1:
+		default:
+		case 2:
+			while (flag(F)) {
+				foo
+			}
+		case 3: baz
+	}
+	after
+}
+)",
+            R"(S::
+	goto S_2
+
+S_1:
+	after
+	return
+
+S_2:
+	switch V
+	case 1, S_3
+	case 2, S_3
+	case 3, S_4
+S_3:
+	goto S_5
+
+S_4:
+	baz
+	goto S_1
+
+S_5:
+	goto S_7
+
+S_6:
+	foo
+	goto S_5
+
+S_7:
+	goto_if_set F, S_6
+	goto S_1
+
+)",
+            R"(S::
+	switch V
+	case 1, S_3
+	case 2, S_3
+	case 3, S_4
+S_3:
+S_5:
+	goto_if_set F, S_6
+S_1:
+	after
+	return
+
+S_4:
+	baz
+	goto S_1
+
+S_6:
+	foo
+	goto S_5
+
+)",
+        },
+    };
+    runEmitTests(tests, "");
+}
+
+// Go drops everything after a break. Only the part that no label can reach is still dropped.
+TEST_CASE("LabelAfterBreak")
+{
+    std::vector<emitTest> tests = {
+        {
+            R"(
+script S {
+	goto(Lost)
+	while (flag(F)) {
+		a
+		break
+		Lost: c
+	}
+}
+)",
+            R"(S::
+	goto Lost
+S_1:
+	goto S_3
+
+S_2:
+	a
+	return
+
+S_3:
+	goto_if_set F, S_2
+	return
+
+Lost:
+	c
+	goto S_1
+
+)",
+            R"(S::
+	goto Lost
+S_1:
+	goto_if_set F, S_2
+	return
+
+S_2:
+	a
+	return
+
+Lost:
+	c
+	goto S_1
+
+)",
+        },
+        {
+            R"(
+script S {
+	while (flag(F)) {
+		a
+		break
+		b
+	}
+}
+)",
+            R"(S::
+	goto S_3
+
+S_2:
+	a
+	return
+
+S_3:
+	goto_if_set F, S_2
+	return
+
+)",
+            R"(S::
+	goto_if_set F, S_2
+	return
+
+S_2:
+	a
+	return
+
+)",
+        },
+        {
+            R"(
+script S {
+	switch (var(V)) {
+		case 1:
+			a
+			break
+			b
+			if (flag(F)) {
+				Nested: c
+				break
+				Last:
+			}
+			d
+		case 2: e
+	}
+	after
+}
+)",
+            R"(S::
+	goto S_2
+
+S_1:
+	after
+	return
+
+S_2:
+	switch V
+	case 1, S_3
+	case 2, S_4
+	goto S_1
+
+S_3:
+	a
+	goto S_1
+
+S_4:
+	e
+	goto S_1
+
+	goto S_8
+
+S_6:
+	d
+	goto S_1
+
+S_7:
+Nested:
+	c
+	goto S_1
+
+S_8:
+	goto_if_set F, S_7
+	goto S_6
+
+Last:
+	goto S_6
+
+)",
+            R"(S::
+	switch V
+	case 1, S_3
+	case 2, S_4
+S_1:
+	after
+	return
+
+S_3:
+	a
+	goto S_1
+
+S_4:
+	e
+	goto S_1
+
+	goto_if_set F, S_7
+S_6:
+	d
+	goto S_1
+
+S_7:
+Nested:
+	c
+	goto S_1
+
+Last:
+	goto S_6
+
+)",
+        },
+        {
+            R"(
+script S {
+	goto(Lost)
+	while (flag(F)) {
+		poryswitch(V) {
+			_: continue
+		}
+		Lost: c
+	}
+}
+)",
+            R"(S::
+	goto Lost
+S_1:
+	goto S_3
+
+S_2:
+	goto S_1
+
+S_3:
+	goto_if_set F, S_2
+	return
+
+Lost:
+	c
+	goto S_1
+
+)",
+            R"(S::
+	goto Lost
+S_1:
+	goto_if_set F, S_2
+	return
+
+S_2:
+	goto S_1
+
+Lost:
+	c
+	goto S_1
+
+)",
+        },
+    };
+    runEmitTests(tests, "");
+}
+
+// Go jumps to the start of the body, and never tests the condition.
+TEST_CASE("ContinueInDoWhile")
+{
+    std::vector<emitTest> tests = {
+        {
+            R"(
+script S {
+	do {
+		a
+		if (flag(X)) {
+			continue
+		}
+		b
+	} while (flag(F))
+}
+)",
+            R"(S::
+	goto S_2
+
+S_1:
+	goto S_3
+
+S_2:
+	a
+	goto S_6
+
+S_3:
+	goto_if_set F, S_2
+	return
+
+S_4:
+	b
+	goto S_1
+
+S_5:
+	goto S_1
+
+S_6:
+	goto_if_set X, S_5
+	goto S_4
+
+)",
+            R"(S::
+S_2:
+	a
+	goto_if_set X, S_5
+	b
+S_1:
+	goto_if_set F, S_2
+	return
+
+S_5:
+	goto S_1
+
+)",
+        },
+        {
+            R"(
+script S {
+	do {
+		while (flag(W)) {
+			a
+			continue
+		}
+		switch (var(V)) {
+			case 1: continue
+		}
+		b
+	} while (flag(F) && flag(G))
+	after
+}
+)",
+            R"(S::
+	goto S_3
+
+S_1:
+	after
+	return
+
+S_2:
+	goto S_5
+
+S_3:
+	goto S_8
+
+S_4:
+	goto S_6
+
+S_5:
+	goto_if_set F, S_4
+	goto S_1
+
+S_6:
+	goto_if_set G, S_3
+	goto S_1
+
+S_7:
+	goto S_12
+
+S_8:
+	goto S_10
+
+S_9:
+	a
+	goto S_8
+
+S_10:
+	goto_if_set W, S_9
+	goto S_7
+
+S_11:
+	b
+	goto S_2
+
+S_12:
+	switch V
+	case 1, S_13
+	goto S_11
+
+S_13:
+	goto S_2
+
+)",
+            R"(S::
+S_3:
+S_8:
+	goto_if_set W, S_9
+	switch V
+	case 1, S_13
+	b
+S_2:
+	goto_if_set F, S_4
+S_1:
+	after
+	return
+
+S_4:
+	goto_if_set G, S_3
+	goto S_1
+
+S_9:
+	a
+	goto S_8
+
+S_13:
+	goto S_2
+
+)",
+        },
+    };
+    runEmitTests(tests, "");
+}
+
+// Go gives the variable of an autovar command line marker 0, and the command itself none.
+TEST_CASE("AutoVarLineMarkers")
+{
+    std::vector<emitTest> tests = {
+        {
+            R"(
+script S {
+	if (specialvar(VAR_X, Foo) == 1) {
+		a
+	} elif (flag(F) && checkitem(
+			ITEM_X)) {
+		b
+	}
+	switch (getpartysize) {
+		case 1: c
+	}
+}
+)",
+            R"(S::
+	goto S_7
+
+S_1:
+# 9 "file.pory"
+	getpartysize
+	goto S_8
+
+S_2:
+# 4 "file.pory"
+	a
+	goto S_1
+
+S_3:
+# 7 "file.pory"
+	b
+	goto S_1
+
+S_4:
+	goto S_6
+
+S_5:
+# 5 "file.pory"
+	goto_if_set F, S_4
+	goto S_1
+
+S_6:
+# 5 "file.pory"
+	checkitem ITEM_X
+# 5 "file.pory"
+	compare VAR_RESULT, 0
+	goto_if_ne S_3
+	goto S_1
+
+S_7:
+# 3 "file.pory"
+	specialvar VAR_X, Foo
+# 3 "file.pory"
+	compare VAR_X, 1
+	goto_if_eq S_2
+	goto S_5
+
+S_8:
+# 9 "file.pory"
+	switch VAR_RESULT
+# 10 "file.pory"
+	case 1, S_9
+	return
+
+S_9:
+# 10 "file.pory"
+	c
+	return
+
+)",
+            R"(S::
+# 3 "file.pory"
+	specialvar VAR_X, Foo
+# 3 "file.pory"
+	compare VAR_X, 1
+	goto_if_eq S_2
+# 5 "file.pory"
+	goto_if_set F, S_4
+S_1:
+# 9 "file.pory"
+	getpartysize
+# 9 "file.pory"
+	switch VAR_RESULT
+# 10 "file.pory"
+	case 1, S_9
+	return
+
+S_2:
+# 4 "file.pory"
+	a
+	goto S_1
+
+S_3:
+# 7 "file.pory"
+	b
+	goto S_1
+
+S_4:
+# 5 "file.pory"
+	checkitem ITEM_X
+# 5 "file.pory"
+	compare VAR_RESULT, 0
+	goto_if_ne S_3
+	goto S_1
+
+S_9:
+# 10 "file.pory"
+	c
+	return
+
+)",
+        },
+    };
+    runEmitTests(tests, "file.pory");
+}
+
+// Go doesn't report a label that repeats in its script, or that equals an implicit movement label.
+TEST_CASE("DuplicateLabelsInScript")
+{
+    struct test {
+        std::string input;
+        std::string expectedMessage;
+        int expectedLineStart = 0;
+        int expectedLineEnd = 0;
+        int expectedCharStart = 0;
+        int expectedCharEnd = 0;
+        int expectedUtf8CharStart = 0;
+        int expectedUtf8CharEnd = 0;
+    };
+    std::vector<test> tests = {
+        {
+            R"(
+script S {
+	applymovement(1, moves(up))
+	é S_Movement_0: b
+}
+)",
+            "duplicate movement label 'S_Movement_0'. Choose a unique label that won't clash with the auto-generated movement labels", 4, 4, 4, 16, 3, 15,
+        },
+        {
+            R"(
+script S {
+	if (specialvar(1, moves(up)) == 1) {
+		a
+	}
+	S_Movement_1: b
+	applymovement(1, moves(down))
+}
+)",
+            "duplicate movement label 'S_Movement_1'. Choose a unique label that won't clash with the auto-generated movement labels", 6, 6, 1, 13, 1, 13,
+        },
+        {
+            R"(
+mapscripts M {
+	T {
+		applymovement(1, moves(up))
+		M_T_Movement_0: b
+	}
+}
+)",
+            "duplicate movement label 'M_T_Movement_0'. Choose a unique label that won't clash with the auto-generated movement labels", 5, 5, 2, 16, 2, 16,
+        },
+        {
+            R"(
+script S {
+	L: a
+	é L: b
+}
+)",
+            "duplicate script label 'L'. Choose a unique label that won't clash with the auto-generated script labels", 4, 4, 4, 5, 3, 4,
+        },
+        {
+            R"(
+script S {
+	if (flag(A)) {
+		L: a
+	}
+	L: b
+}
+)",
+            "duplicate script label 'L'. Choose a unique label that won't clash with the auto-generated script labels", 6, 6, 1, 2, 1, 2,
+        },
+        {
+            R"(
+script S {
+	if (flag(A)) { L: a } L: b L: c
+}
+)",
+            "duplicate script label 'L'. Choose a unique label that won't clash with the auto-generated script labels", 3, 3, 23, 24, 23, 24,
+        },
+        {
+            R"(
+script S {
+	while (flag(A)) {
+		a
+		break
+		L: b
+	}
+	L: c
+}
+)",
+            "duplicate script label 'L'. Choose a unique label that won't clash with the auto-generated script labels", 8, 8, 1, 2, 1, 2,
+        },
+        {
+            R"(
+script S {
+	while (flag(A)) {
+		a
+		break
+		S_2: b
+	}
+}
+)",
+            "duplicate script label 'S_2'. Choose a unique label that won't clash with the auto-generated script labels", 6, 6, 2, 5, 2, 5,
+        },
+    };
+    CommandConfig newCommandConfig;
+    newCommandConfig.AutoVarCommands = {{"specialvar", {"VAR_RESULT", std::nullopt}}};
+    for (const test& tt : tests) {
+        CAPTURE(tt.input);
+        std::unique_ptr<Program> program = Parser(Lexer(tt.input), newCommandConfig, "", "", 0, {}).ParseProgram();
         for (bool optimize : {false, true}) {
             CAPTURE(optimize);
-            CHECK_THROWS_WITH_AS(Emitter(program.get(), optimize, false, "").Emit(), "could not emit boolean expression because it has an operator other than '&&' or '||'", std::runtime_error);
+            try {
+                Emitter(program.get(), optimize, false, "").Emit();
+                FAIL_CHECK("expected a ParseError, but no error occurred");
+            } catch (const ParseError& e) {
+                CHECK(e.Message == tt.expectedMessage);
+                CHECK(std::string(e.what()) == fmtSprintf("line %d: %s", tt.expectedLineStart, tt.expectedMessage.c_str()));
+                CHECK(e.LineNumberStart == tt.expectedLineStart);
+                CHECK(e.LineNumberEnd == tt.expectedLineEnd);
+                CHECK(e.CharStart == tt.expectedCharStart);
+                CHECK(e.CharEnd == tt.expectedCharEnd);
+                CHECK(e.Utf8CharStart == tt.expectedUtf8CharStart);
+                CHECK(e.Utf8CharEnd == tt.expectedUtf8CharEnd);
+            }
         }
     }
+}
 
-    // On its own, it emits a jump to a label that doesn't exist, as in Go 1.19.13.
-    std::unique_ptr<Program> program = Parser(Lexer("script S { if (flag(A) && flag(B) foo flag(C)) { a } }"), CommandConfig(), "", "", 0, {}).ParseProgram();
-    for (bool optimize : {false, true}) {
-        CAPTURE(optimize);
-        CHECK(Emitter(program.get(), optimize, false, "").Emit() == "S::\n\tgoto S_-1\n\n\ta\n\treturn\n\n");
-    }
+// Clashes between top-level statements are left to the assembler, because conditional
+// directives in raw statements can keep one of them out. The expected values come from Go 3.6.1.
+TEST_CASE("DuplicateLabelsBetweenStatements")
+{
+    std::vector<emitTest> tests = {
+        {
+            R"(
+raw `#if FEATURE`
+script Foo {
+	if (flag(FLAG_A)) {
+		goto(Foo_End)
+	}
+	bb
+	Foo_End: release
+}
+raw `#else`
+script Foo {
+	aa
+	Foo_End: release
+}
+raw `#endif`
+)",
+            R"(#if FEATURE
+
+Foo::
+	goto Foo_3
+
+Foo_1:
+	bb
+Foo_End:
+	release
+	return
+
+Foo_2:
+	goto Foo_End
+	goto Foo_1
+
+Foo_3:
+	goto_if_set FLAG_A, Foo_2
+	goto Foo_1
+
+
+#else
+
+Foo::
+	aa
+Foo_End:
+	release
+	return
+
+
+#endif
+)",
+            R"(#if FEATURE
+
+Foo::
+	goto_if_set FLAG_A, Foo_2
+Foo_1:
+	bb
+Foo_End:
+	release
+	return
+
+Foo_2:
+	goto Foo_End
+	goto Foo_1
+
+
+#else
+
+Foo::
+	aa
+Foo_End:
+	release
+	return
+
+
+#endif
+)",
+        },
+        {
+            R"(
+raw `.if FEATURE`
+script Foo {
+	if (flag(FLAG_A)) {
+		goto(Foo_End)
+	}
+	bb
+	Foo_End: release
+}
+raw `.else`
+script Foo {
+	aa
+	Foo_End: release
+}
+raw `.endif`
+)",
+            R"(.if FEATURE
+
+Foo::
+	goto Foo_3
+
+Foo_1:
+	bb
+Foo_End:
+	release
+	return
+
+Foo_2:
+	goto Foo_End
+	goto Foo_1
+
+Foo_3:
+	goto_if_set FLAG_A, Foo_2
+	goto Foo_1
+
+
+.else
+
+Foo::
+	aa
+Foo_End:
+	release
+	return
+
+
+.endif
+)",
+            R"(.if FEATURE
+
+Foo::
+	goto_if_set FLAG_A, Foo_2
+Foo_1:
+	bb
+Foo_End:
+	release
+	return
+
+Foo_2:
+	goto Foo_End
+	goto Foo_1
+
+
+.else
+
+Foo::
+	aa
+Foo_End:
+	release
+	return
+
+
+.endif
+)",
+        },
+        {
+            R"(
+raw `#ifdef X`
+script Foo {
+	if (flag(A)) {
+		a
+	}
+	if (flag(B)) {
+		b
+	}
+}
+raw `#else`
+script Foo {
+	bb
+}
+script Foo_2 {
+	bb
+}
+raw `#endif`
+)",
+            R"(#ifdef X
+
+Foo::
+	goto Foo_3
+
+Foo_1:
+	goto Foo_5
+
+Foo_2:
+	a
+	goto Foo_1
+
+Foo_3:
+	goto_if_set A, Foo_2
+	goto Foo_1
+
+Foo_4:
+	b
+	return
+
+Foo_5:
+	goto_if_set B, Foo_4
+	return
+
+
+#else
+
+Foo::
+	bb
+	return
+
+
+Foo_2::
+	bb
+	return
+
+
+#endif
+)",
+            R"(#ifdef X
+
+Foo::
+	goto_if_set A, Foo_2
+Foo_1:
+	goto_if_set B, Foo_4
+	return
+
+Foo_2:
+	a
+	goto Foo_1
+
+Foo_4:
+	b
+	return
+
+
+#else
+
+Foo::
+	bb
+	return
+
+
+Foo_2::
+	bb
+	return
+
+
+#endif
+)",
+        },
+        {
+            R"(
+raw `.ifdef X`
+script Foo {
+	if (flag(A)) {
+		a
+	}
+	if (flag(B)) {
+		b
+	}
+}
+raw `.else`
+script Foo {
+	bb
+}
+script Foo_2 {
+	bb
+}
+raw `.endif`
+)",
+            R"(.ifdef X
+
+Foo::
+	goto Foo_3
+
+Foo_1:
+	goto Foo_5
+
+Foo_2:
+	a
+	goto Foo_1
+
+Foo_3:
+	goto_if_set A, Foo_2
+	goto Foo_1
+
+Foo_4:
+	b
+	return
+
+Foo_5:
+	goto_if_set B, Foo_4
+	return
+
+
+.else
+
+Foo::
+	bb
+	return
+
+
+Foo_2::
+	bb
+	return
+
+
+.endif
+)",
+            R"(.ifdef X
+
+Foo::
+	goto_if_set A, Foo_2
+Foo_1:
+	goto_if_set B, Foo_4
+	return
+
+Foo_2:
+	a
+	goto Foo_1
+
+Foo_4:
+	b
+	return
+
+
+.else
+
+Foo::
+	bb
+	return
+
+
+Foo_2::
+	bb
+	return
+
+
+.endif
+)",
+        },
+        {
+            R"(
+script S {
+	L: a
+}
+script T {
+	L: b
+}
+)",
+            R"(S::
+L:
+	a
+	return
+
+
+T::
+L:
+	b
+	return
+
+)",
+            R"(S::
+L:
+	a
+	return
+
+
+T::
+L:
+	b
+	return
+
+)",
+        },
+        {
+            R"(
+script S {
+	T_1: a
+}
+script T {
+	if (flag(A)) {
+		b
+	}
+	c
+}
+)",
+            R"(S::
+T_1:
+	a
+	return
+
+
+T::
+	goto T_3
+
+T_1:
+	c
+	return
+
+T_2:
+	b
+	goto T_1
+
+T_3:
+	goto_if_set A, T_2
+	goto T_1
+
+)",
+            R"(S::
+T_1:
+	a
+	return
+
+
+T::
+	goto_if_set A, T_2
+T_1:
+	c
+	return
+
+T_2:
+	b
+	goto T_1
+
+)",
+        },
+        {
+            R"(
+script S {
+	if (flag(A)) {
+		a
+	}
+	b
+}
+script S_1 {
+	c
+}
+)",
+            R"(S::
+	goto S_3
+
+S_1:
+	b
+	return
+
+S_2:
+	a
+	goto S_1
+
+S_3:
+	goto_if_set A, S_2
+	goto S_1
+
+
+S_1::
+	c
+	return
+
+)",
+            R"(S::
+	goto_if_set A, S_2
+S_1:
+	b
+	return
+
+S_2:
+	a
+	goto S_1
+
+
+S_1::
+	c
+	return
+
+)",
+        },
+        {
+            R"(
+script S {
+	x(moves(up))
+}
+script T {
+	x(moves(up))
+	S_Movement_0: a
+	T_Movement_0: b
+}
+)",
+            R"(S::
+	x S_Movement_0
+	return
+
+
+T::
+	x S_Movement_0
+S_Movement_0:
+	a
+T_Movement_0:
+	b
+	return
+
+
+S_Movement_0:
+	up
+	step_end
+)",
+            R"(S::
+	x S_Movement_0
+	return
+
+
+T::
+	x S_Movement_0
+S_Movement_0:
+	a
+T_Movement_0:
+	b
+	return
+
+
+S_Movement_0:
+	up
+	step_end
+)",
+        },
+        {
+            R"(
+script S {
+	S_Movement_1_Movement_0: a
+}
+script S_Movement_1 {
+	x(moves(up))
+}
+)",
+            R"(S::
+S_Movement_1_Movement_0:
+	a
+	return
+
+
+S_Movement_1::
+	x S_Movement_1_Movement_0
+	return
+
+
+S_Movement_1_Movement_0:
+	up
+	step_end
+)",
+            R"(S::
+S_Movement_1_Movement_0:
+	a
+	return
+
+
+S_Movement_1::
+	x S_Movement_1_Movement_0
+	return
+
+
+S_Movement_1_Movement_0:
+	up
+	step_end
+)",
+        },
+        {
+            R"(
+movement S_Movement_1 {
+	up
+}
+script S {
+	x(moves(down))
+	S_Movement_1: a
+}
+)",
+            R"(S_Movement_1:
+	up
+	step_end
+
+S::
+	x S_Movement_0
+S_Movement_1:
+	a
+	return
+
+
+S_Movement_0:
+	down
+	step_end
+)",
+            R"(S_Movement_1:
+	up
+	step_end
+
+S::
+	x S_Movement_0
+S_Movement_1:
+	a
+	return
+
+
+S_Movement_0:
+	down
+	step_end
+)",
+        },
+        {
+            R"(
+mapscripts M {
+	T [
+		VAR_A, 0 {
+			a
+		}
+	]
+}
+script S {
+	M: a
+	M_T: b
+	M_T_0: c
+	I: d
+	U: e
+}
+mart I {
+	ITEM_A
+}
+script U {
+	f
+}
+)",
+            R"(M::
+	map_script T, M_T
+	.byte 0
+
+M_T:
+	map_script_2 VAR_A, 0, M_T_0
+	.2byte 0
+
+M_T_0:
+	a
+	return
+
+
+S::
+M:
+	a
+M_T:
+	b
+M_T_0:
+	c
+I:
+	d
+U:
+	e
+	return
+
+
+	.align 2
+I:
+	.2byte ITEM_A
+	.2byte ITEM_NONE
+
+U::
+	f
+	return
+
+)",
+            R"(M::
+	map_script T, M_T
+	.byte 0
+
+M_T:
+	map_script_2 VAR_A, 0, M_T_0
+	.2byte 0
+
+M_T_0:
+	a
+	return
+
+
+S::
+M:
+	a
+M_T:
+	b
+M_T_0:
+	c
+I:
+	d
+U:
+	e
+	return
+
+
+	.align 2
+I:
+	.2byte ITEM_A
+	.2byte ITEM_NONE
+
+U::
+	f
+	return
+
+)",
+        },
+    };
+    runEmitTests(tests, "");
 }
 
 }  // namespace poryscript
