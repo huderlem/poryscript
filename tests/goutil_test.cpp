@@ -363,6 +363,33 @@ TEST_CASE("stringsTrimRightFunc")
     }
 }
 
+TEST_CASE("stringsTrimSpace")
+{
+    struct test {
+        std::string s;
+        std::string want;
+    };
+    std::vector<test> tests = {
+        {"", ""},
+        {"abc", "abc"},
+        {" \t\n\v\f\r", ""},
+        {" \t\n\v\f\rabc \t\n\v\f\r", "abc"},
+        {" a b ", "a b"},
+        {" é ", "é"},
+        {"\xc2\xa0\xc2\x85" "a\xc2\xa0\xc2\x85", "a"},
+        {" \xe3\x80\x80 a \xe2\x80\x83 ", "a"},
+        {"\xe2\x80\x8b", "\xe2\x80\x8b"},
+        {" \xff ", "\xff"},
+        {"\xa0" "a\x85", "\xa0" "a\x85"},
+        {"\x80 \x80", "\x80 \x80"},
+        {std::string("\x00 ", 2), std::string("\x00", 1)},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.s);
+        CHECK(stringsTrimSpace(tt.s) == tt.want);
+    }
+}
+
 TEST_CASE("utf8DecodeRuneInString")
 {
     struct test {
@@ -759,6 +786,39 @@ TEST_CASE("ioutilReadFile and ioutilReadAll")
 #endif
 }
 
+TEST_CASE("bufioScanLines")
+{
+    struct test {
+        std::string s;
+        std::vector<std::string> want;
+    };
+    std::vector<test> tests = {
+        {"", {}},
+        {"a", {"a"}},
+        {"a\n", {"a"}},
+        {"\n", {""}},
+        {"\n\n", {"", ""}},
+        {"a\n\nb", {"a", "", "b"}},
+        {"a\r\nb\r\n", {"a", "b"}},
+        {"a\r\r\nb\r", {"a\r", "b"}},
+        {"a\n\r", {"a", ""}},
+        {"a\rb\n\rc", {"a\rb", "\rc"}},
+        {"\xff\n\xe2\x80\xa8", {"\xff", "\xe2\x80\xa8"}},
+        {std::string("a\x00\n\x00", 4), {std::string("a\x00", 2), std::string("\x00", 1)}},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.s);
+        CHECK(bufioScanLines(tt.s) == tt.want);
+    }
+
+    std::string longest(65535, 'x');
+    CHECK(bufioScanLines("a\n" + longest) == std::vector<std::string>{"a", longest});
+    CHECK(bufioScanLines("a\n" + longest + "\nb") == std::vector<std::string>{"a", longest, "b"});
+    CHECK(bufioScanLines("a\n" + longest + "x") == std::vector<std::string>{"a"});
+    CHECK(bufioScanLines("a\n" + longest + "x\nb") == std::vector<std::string>{"a"});
+    CHECK(bufioScanLines("a\n" + longest + "\r\nb") == std::vector<std::string>{"a"});
+}
+
 TEST_CASE("flagFlagSet Parse")
 {
     struct test {
@@ -1003,6 +1063,39 @@ TEST_CASE("regexpExpandString")
     CHECK(regexpExpandString("${12}", src, match) == "é");
     CHECK(regexpExpandString("$13", src, match) == "");
     CHECK(regexpExpandString("$09", src, match) == "");
+}
+
+TEST_CASE("regexpIsWord, regexpSkipWord and regexpSkipSpace")
+{
+    std::string word;
+    std::string space;
+    for (int i = 0; i < 256; i++) {
+        std::string c(1, char(i));
+        CHECK(regexpIsWord(c[0]) == (i < 0x80 && (unicodeIsLetter(i) || unicodeIsDigit(i) || i == '_')));
+        int index = 0;
+        regexpSkipWord(c, index);
+        if (index == 1) {
+            word += c;
+        }
+        index = 0;
+        regexpSkipSpace(c, index);
+        if (index == 1) {
+            space += c;
+        }
+    }
+    CHECK(word == "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz");
+    CHECK(space == "\t\n\f\r ");
+
+    int index = 1;
+    regexpSkipWord(" ab_9 c", index);
+    CHECK(index == 5);
+    regexpSkipSpace(" ab_9 \r\nc", index);
+    CHECK(index == 8);
+    index = 3;
+    regexpSkipWord("abc", index);
+    CHECK(index == 3);
+    regexpSkipSpace("abc", index);
+    CHECK(index == 3);
 }
 
 TEST_CASE("jsonField")

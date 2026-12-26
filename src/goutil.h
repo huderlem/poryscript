@@ -53,6 +53,9 @@ std::string stringsTrimRight(const std::string& s, const std::string& cutset);
 // Matches Go's strings.TrimRightFunc.
 std::string stringsTrimRightFunc(const std::string& s, const std::function<bool(char32_t)>& f);
 
+// Matches Go's strings.TrimSpace.
+std::string stringsTrimSpace(const std::string& s);
+
 // Matches Go's utf8.RuneError.
 constexpr char32_t utf8RuneError = 0xFFFD;
 
@@ -95,6 +98,11 @@ std::tuple<std::string, std::string> ioutilReadAll(std::FILE* f, const std::stri
 
 // Matches Go's ioutil.ReadFile.
 std::tuple<std::string, std::string> ioutilReadFile(const std::string& filename);
+
+// Matches the lines that Go's bufio.Scanner gives for a strings.Reader of s, without
+// their line endings. As in Go, a line of 65,536 bytes or more, counting its '\r', ends
+// the scan: neither it nor any line after it is returned.
+std::vector<std::string> bufioScanLines(const std::string& s);
 
 // Matches Go's flag.ErrHelp.
 static const std::string flagErrHelp = "flag: help requested";
@@ -145,6 +153,16 @@ std::vector<std::vector<int>> regexpFindAllStringSubmatchIndex(const std::regex&
 // Matches Go's string(re.ExpandString(nil, tmpl, src, match)), for an re
 // without named groups, which ECMAScript doesn't have.
 std::string regexpExpandString(const std::string& tmpl, const std::string& src, const std::vector<int>& match);
+
+// Matches Go's \w, which is ASCII only. std::regex's depends on the locale.
+bool regexpIsWord(char c);
+
+// Moves index past what \w* matches there.
+void regexpSkipWord(const std::string& s, int& index);
+
+// Moves index past what \s* matches there. As in Go, that is a space, \t, \n, \f or \r,
+// but not \v, which std::regex includes.
+void regexpSkipSpace(const std::string& s, int& index);
 
 // Finds the value that Go's json.Unmarshal stores in the struct field tagged
 // name: an exact match for the key, or else an ASCII case-insensitive one. A

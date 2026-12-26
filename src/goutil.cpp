@@ -217,6 +217,21 @@ std::string stringsTrimRightFunc(const std::string& s, const std::function<bool(
     return s.substr(0, end);
 }
 
+std::string stringsTrimSpace(const std::string& s)
+{
+    std::string trimmed = stringsTrimRightFunc(s, unicodeIsSpace);
+    char32_t ch = 0;
+    int size = 0;
+    int start = 0;
+    for (; start < int(trimmed.size()); start += size) {
+        std::tie(ch, size) = utf8DecodeRuneInString(trimmed, start);
+        if (!unicodeIsSpace(ch)) {
+            break;
+        }
+    }
+    return trimmed.substr(start);
+}
+
 std::tuple<char32_t, int> utf8DecodeRuneInString(const std::string& s, int offset)
 {
     int n = int(s.size()) - offset;
@@ -593,6 +608,29 @@ std::tuple<std::string, std::string> ioutilReadFile(const std::string& filename)
     return {bytes, err};
 }
 
+std::vector<std::string> bufioScanLines(const std::string& s)
+{
+    constexpr std::string::size_type maxScanTokenSize = 64 * 1024;
+    std::vector<std::string> lines;
+    std::string::size_type start = 0;
+    while (start < s.size()) {
+        std::string::size_type end = s.find('\n', start);
+        if (end == std::string::npos) {
+            end = s.size();
+        }
+        if (end - start >= maxScanTokenSize) {
+            break;
+        }
+        std::string line = s.substr(start, end - start);
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        lines.push_back(line);
+        start = end + 1;
+    }
+    return lines;
+}
+
 flagFlagSet::flagFlagSet(const std::string& name)
     : name(name)
 {
@@ -872,6 +910,25 @@ static std::tuple<int, int, bool> extract(const std::string& str, int start)
         num = -1;
     }
     return {num, i, true};
+}
+
+bool regexpIsWord(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || c == '_' || (c >= 'a' && c <= 'z');
+}
+
+void regexpSkipWord(const std::string& s, int& index)
+{
+    while (index < int(s.size()) && regexpIsWord(s[index])) {
+        index++;
+    }
+}
+
+void regexpSkipSpace(const std::string& s, int& index)
+{
+    while (index < int(s.size()) && (s[index] == ' ' || s[index] == '\t' || s[index] == '\n' || s[index] == '\f' || s[index] == '\r')) {
+        index++;
+    }
 }
 
 json11::Json jsonField(const json11::Json& json, const std::string& name)
