@@ -141,7 +141,7 @@ poryscript/  this repo, as a git submodule
 | 5.1 | Build skeleton with poryscript as a git submodule | done |
 | 5.2 | LSP structs for the methods in use. Comes before `parse/`, whose files import the `lsp` package | done |
 | 5.3 | `parse/` (commands, constants, symbols, tokens, document) + tests | done |
-| 5.4 | JSON-RPC transport and single-threaded message loop with client callbacks | todo |
+| 5.4 | JSON-RPC transport and single-threaded message loop with client callbacks | done |
 | 5.5 | Handlers: lifecycle, document sync, config, caches | todo |
 | 5.6 | Handlers: completion, definition, signature help | todo |
 | 5.7 | Handlers: diagnostics, semantic tokens, code actions | todo |
@@ -520,6 +520,145 @@ as a whole, and a line of a script can have 65,535 bytes.
 
 **Harness**: `u53/run.sh` in the session's scratch directory
 (`/tmp/claude-1000/s/039245652374/scratchpad/u53`), which a reboot can clear.
+
+## Message loop (unit 5.4)
+
+`src/jsonrpc2.h`/`.cpp` replace the part of `github.com/sourcegraph/jsonrpc2` v0.1.0 that the
+server uses, and `src/server_stdio_conn.h`/`.cpp` are `server/stdio_conn.go`. `main.cpp` still
+prints its placeholder.
+
+**Design.** `Conn::readMessages` reads a message, handles it, and reads the next. When a handler
+uses `Conn::Call`, that function reads until it has the response with its id, and puts every
+request and notification it reads on the way in a queue. `readMessages` empties the queue, in
+order, after the handler has returned. So one handler runs at a time, on the main thread, at most
+one call to the client is waiting, and the stack doesn't grow with the number of messages.
+
+### Differences from Go
+
+Go handles each message in a goroutine of its own.
+
+- **Order**: replies are sent in the order of the requests, and notifications take effect in the
+  order they arrive. In Go both are a race: a completion could be computed before the
+  `didChange` that the client sent first, and of two `didChange`s the older one's diagnostics could be
+  published last. A client matches replies by id, so it can't depend on Go's order.
+- **A slow handler delays everything after it.** What a user can notice is the start.
+  `onInitialized` reads every `.pory` file (at most 1,024) with one `poryscript/readfs` each. The extension
+  answers with `workspace.openTextDocument`, and for every document that opens, vscode-languageclient 7.0.0
+  sends a `textDocument/didOpen` (`DidOpenTextDocumentFeature`), for which the server then
+  asks for the settings, parses the file and publishes diagnostics. So behind the files, as many `didOpen`s are
+  waiting. Measured with `startup.py`: a completion is requested every 100 ms, and each answer to the
+  server takes 5 ms (an assumption; nothing was measured in VS Code). All three are the real Go server; the second and third are
+  scratch copies that handle one message at a time, as here, and the third also calls
+  `handleRequests` between two files. In seconds:
+
+  | `.pory` files | Server | Completion wait, median | longest | Last file read | Last diagnostics |
+  |---|---|---|---|---|---|
+  | 30 | Go | 0.03 | 0.13 | 0.2 | 0.3 |
+  | | one at a time | 0.28 | 0.38 | 0.2 | 0.6 |
+  | | with `handleRequests` | 0.01 | 0.11 | 0.6 | 0.6 |
+  | 300 | Go | 0.01 | 0.12 | 1.6 | 3.2 |
+  | | one at a time | 2.1 | 3.3 | 1.6 | 5.0 |
+  | | with `handleRequests` | 0.01 | 0.11 | 5.0 | 5.0 |
+  | 1,000 | Go | 0.01 | 0.12 | 5.3 | 10.7 |
+  | | one at a time | 7.0 | 11.2 | 5.3 | 16.5 |
+  | | with `handleRequests` | 0.01 | 0.11 | 16.7 | 16.7 |
+
+  Decided by Marcus (2026-12-26): `onInitialized` calls `handleRequests` before each file (unit 5.5), as in the
+  third row. The cost is that all symbols are known later, after 17 s instead of 5 s for 1,000 files;
+  until then completion and go to definition lack those of the files not read yet. Look at it again only if it
+  feels slow with the real extension in unit 6.1.
+- **A client that never answers a call** stops the server from handling anything else, until the
+  input ends. Go loses one goroutine, or more if it holds a mutex. The extension always answers: vscode-jsonrpc
+  replies with an error when a handler throws, rejects or doesn't exist, and none of the
+  handlers in `extension.ts` waits for the server. The exception would be a
+  `workspace.openTextDocument` that never finishes. There is no timeout.
+- **A client that writes without reading** can block for good: while the server waits for
+  its output to be read, it doesn't read its input. Go goes on reading. Confirmed with 20 requests of 1 MB each.
+  This is accepted, without a reader thread, because VS Code is safe: with the extension's own
+  vscode-jsonrpc 6.0.0 under Node, 200 requests and notifications of 1 MB, and 5,000 of 20 KB, in both
+  directions, went through.
+- **The queue has no limit.** 50,000 notifications (105 MB) during one waiting call were handled in
+  order, with a peak of 208 MB of memory.
+- **The input ends during a call**: the call returns `unexpected EOF`, later ones
+  `jsonrpc2: connection is closed`, and queued messages are dropped. Go's process exits at that
+  moment, so what its handlers still do or log is a race.
+- `"params"` can be missing: it is null, where the Go server crashes if it handles the method.
+- An id is kept as a `json11::Json`, so negative ones work, which end the Go server, and integers
+  above 2^53 are rounded.
+- A null result for `Call` clears the variable; in Go it keeps its value. All of the server's are empty before the call.
+- Log lines have no date and time in front.
+
+The same as in Go: the ids of the server's calls count from 0; errors have code 0, the
+error text and `"data":null`, except that a client's own error, returned by a handler, keeps
+its code, message and data; a response that no call waits for is logged (`jsonrpc2: ignoring response #7 with no
+corresponding request`); and the end of the input ends the server with status 0 and no message.
+
+**Malformed input** isn't matched to Go (decided by Marcus, 2026-12-26). Anything that can't be read as a message (a bad header, a
+`Content-Length` over 256 MB, invalid JSON, a batch, neither a request nor a response) is logged as
+`jsonrpc2: protocol error: ...` and ends `readMessages`, as if the input had ended there. This
+includes JSON nested deeper than 200, which Go accepts. The 256 MB are checked before any memory is allocated for
+the message, but a parsed one can need about 33 bytes for each byte of its text.
+
+### Go oddities kept
+
+- **`shutdown` and `exit` are not handled.** `shutdown` gets the error `unsupported request method
+  'shutdown'`, and `exit` is only logged, so the server goes on until its input ends.
+  vscode-languageclient 7.0.0 therefore never sends `exit`: `stop()` waits for
+  `shutdown` to succeed first.
+- `$/cancelRequest`, `$/setTrace`, `textDocument/didClose` and `didSave` each write
+  `jsonrpc2 handler: notification "..." handling error: unsupported request method '...'` to stderr.
+- `onInitialized` writes errors to stderr without a newline.
+
+### For units 5.5 to 5.7
+
+- "Calling the client in pls" in STYLE.md shows how handlers use `Conn`. `New` creates it as
+
+  ```cpp
+  connection = std::make_unique<jsonrpc2::Conn>(std::make_shared<StdioRWC>(), [this](const jsonrpc2::Request& request) { return handle(request); });
+  ```
+
+  and `Run` is `connection->readMessages();`. The lambda keeps `this`, so the server object must not move.
+  `main` then returns 0.
+- **Exceptions**: the server's own `handle` (`server/server.go`, unit 5.5), not `Conn::handle`, catches
+  `const std::exception& e` around its whole `switch` and does `return {nullptr, e.what()};`. The client then gets an
+  ordinary error reply, `{"code":0,"message":"<what()>","data":null}`, and for a notification the text goes to
+  stderr. `Conn` catches nothing: an exception that leaves `handle` terminates the process, as a panic
+  does in Go.
+- While `Call` waits, no other handler runs, so nothing changes the caches, and Go's mutexes have no counterpart.
+  `Conn::handleRequests` is the exception; see STYLE.md.
+- **Session tests**, in pls's `tests/session/` (105 KB). `fakeclient.py` plays VS Code with the extension: it runs a
+  script of steps, answers the server's requests (`poryscript/*`, `workspace/configuration`,
+  `client/registerCapability`) from the files in `project/`, and prints every message in both directions, stderr
+  and the exit status. `transcripts/` has what the Go server gave, built with Go 1.19.13, whose
+  JSON error texts are those of the released 1.0.14.
+
+  | Script | Covers |
+  |---|---|
+  | `startup` | `initialize`, `initialized` with a `didOpen` for each file the server reads, diagnostics, then completion and semantic tokens |
+  | `features` | a line-too-long warning, completion, definition, signature help, semantic tokens, code actions and `codeAction/resolve` |
+  | `edits` | opening a `.pory` file, one with a syntax error, a `scripts.inc` and a missing file; `didChange`, changed watched files, changed settings |
+  | `errors` | a client without `workspaceFolders`, unhandled methods, `shutdown` and `exit`, bad params, errors from the client |
+
+  - In pls, from WSL: `make check-session`, or `python3 tests/session/fakeclient.py --check SERVER` for another server. **It
+    fails until unit 5.7 is done**, because the C++ server has no handlers. Unit 5.7 makes `check` and CI run it.
+    Until then, the diff shows what is missing. `--help` lists the steps and options.
+  - Record a transcript from the Go server, never from the C++ one, as long as there is a Go server, and before the Go sources are removed:
+
+    ```
+    GOTOOLCHAIN=go1.19.13 make go    # Go downloads that version if it is missing
+    cd tests/session
+    python3 fakeclient.py ../../build/poryscript-pls-go project scripts/NAME.json > transcripts/NAME.txt
+    ```
+
+    Changing a file in `project/` means recording all four again.
+  - The order of messages and the ids of calls have to match too, except while `startup` opens files, because Go's order is random
+    there. Completion items are sorted.
+  - A step for a notification ends after 400 ms without a message. On a slow machine use a longer `--quiet`.
+  - The scripts avoid the "Deliberate fixes of Go behaviour in pls", where the output has to differ from Go's.
+- **Only in scratch**, `/tmp/claude-1000/s/039245652374/scratchpad/u54`, which a reboot can clear: the eleven sessions these four
+  were made from (`session/`), which add a client without any capabilities and the end of the input during a call;
+  `startup.py`, which gives the table above; and `run.sh [SESSIONS]`, which compares the C++ layer with the Go library on
+  random well-formed sessions.
 
 ## Known hazards
 
@@ -943,3 +1082,6 @@ None.
 | 2026-12-26 | pls: every fixed Go regex in `parse/` is a hand-written scan; only user-written `symbolIncludes` expressions use `std::regex`, and lines over 1,000 bytes are skipped for them. A rejected expression is logged to stderr (unit 5.5). |
 | 2026-12-26 | pls: the Windows build links with an 8 MB stack. |
 | 2026-12-26 | pls: CRLF files yield the same assembly constants and movement actions as LF files, which Go gets wrong; the other two `parse/` bugs wait until after the rewrite. |
+| 2026-12-26 | pls: Go-identical behaviour is required for well-formed input only; malformed input just has to be handled sanely (no crash, hang or unbounded memory). |
+| 2026-12-26 | pls: at startup `onInitialized` handles queued messages between file reads (`Conn::handleRequests()`), so the editor stays responsive; all symbols are known later than in Go. Revisit in unit 6.1 if it feels slow with the real extension. |
+| 2026-12-26 | pls: a trimmed set of session tests (fake client, fixture project, four sessions with Go transcripts, about 105 KB) lives in `tests/session/`; the full set and the harness stay in scratch. |

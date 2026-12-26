@@ -52,7 +52,7 @@ this->returnID = newChunk->id;
 
 - Carry over every Go comment verbatim, and add none. Most Go functions have no doc comment, and inventing them is how a port turns into slop.
 - A Go doc comment goes on the header declaration. For a `static` function, it goes on the definition in the `.cpp`. An override carries the comment Go has on that method, or none.
-- The only added comments are the ones this guide prescribes: the internal-section marker, `FromJson` doc lines, notes about recorded divergences, the doc comments in `goutil.h`/`.cpp` and `unicode_tables.h`, which name the Go function or table matched and any limit, and test comments that record where expected values came from (such as the Go version) or why a case exists.
+- The only added comments are the ones this guide prescribes: the internal-section marker, `FromJson` doc lines, notes about recorded divergences, the doc comments in `goutil.h`/`.cpp` and `unicode_tables.h`, which name the Go function or table matched and any limit, the comments of pls's `jsonrpc2` (see "poryscript-pls"), and test comments that record where expected values came from (such as the Go version) or why a case exists.
 - A bug that Go 3.6 (or the Go poryscript-pls) has and the C++ fixes (unit 2.3 and later) gets one comment line at each fix site, starting with `Go` and saying what Go does there: `// Go accepts any token here.` Change the ported code as little as possible around it. A function or type the fix needs that Go doesn't have sits just above its first user and has one doc comment, as a Go function would; the reasons behind its code go in that comment, not inside it.
 
 ## Formatting
@@ -90,7 +90,7 @@ Lexer::Lexer(const std::string& input)
 }
 ```
 
-- Mark a member function `const` when it doesn't modify the object. One-argument constructors are `explicit`. Overrides say `override`.
+- Mark a member function `const` when it doesn't modify the object. One-argument constructors are `explicit`, except those of `jsonrpc2::error` in pls. Overrides say `override`.
 - `auto` is required for `std::make_unique`/`std::make_shared` initialisers. `auto*` is required for `dynamic_cast` results, and `auto` for iterators and structured bindings. Spell the type everywhere else.
 
 ## Control flow
@@ -306,7 +306,7 @@ At the two call sites that return `err` itself, write `throw *err;`. Never catch
 The language server lives in its own repo, with this one as a submodule at `poryscript/`. Everything above applies there too, with these differences.
 
 - Its Go files are spread over packages, so a C++ file is named `<package>_<file>`: `parse/token.go` becomes `src/parse_token.h`/`.cpp`, `lsp/structures.go` becomes `src/lsp_structures.h`, and `parse/token_test.go` becomes `tests/parse_token_test.cpp`. A file named after its package keeps one name: `config/config.go` becomes `src/config.h`, and `server/server.go` becomes `src/server.h`. `main.go` is still `src/main.cpp`.
-- Files sit directly in `src/` and `tests/`, never in subdirectories, and none except `main.cpp` has the name of a file in poryscript's `src/` or `vendor/`. An `#include "token.h"` searches the including file's own directory first, so a second `token.h`, or a `src/parse/token.h`, could be picked up in place of poryscript's. The Makefile stops with an error if a file directly in `src/` or `tests/` has such a name, ignoring case. It doesn't look in subdirectories, and a `.cpp` there isn't built.
+- C++ files sit directly in `src/` and `tests/`, never in subdirectories, and none except `main.cpp` has the name of a file in poryscript's `src/` or `vendor/`. An `#include "token.h"` searches the including file's own directory first, so a second `token.h`, or a `src/parse/token.h`, could be picked up in place of poryscript's. The Makefile stops with an error if a file directly in `src/` or `tests/` has such a name, ignoring case. It doesn't look in subdirectories, and a `.cpp` there isn't built.
 - `lsp/lspext/` is its own Go package, so the same rule makes `lsp/lspext/partial.go` `src/lspext_partial.h`, in `poryscript::lspext`. It is the only file of that package to port: `lsp/service.go` uses its `PartialResultParams`, in `DefinitionParams`, and nothing uses the rest.
 - Each Go package gets its own namespace inside `poryscript`, because the packages reuse names (`lsp.Command` and `parse.Command`): `namespace poryscript::parse {` ... `}  // namespace poryscript::parse`. Go's `lsp.Position` is then `lsp::Position`, and poryscript's own names (`Token`, `Lexer`) need no prefix. `main.cpp` uses plain `namespace poryscript`. A test is in the namespace of the Go package it tests: `tests/parse_token_test.cpp` in `poryscript::parse`.
 - In `lsp`, port a type, constant or function only if `server/`, `parse/`, `config/` or `main.go` uses it, or something ported needs it. A later unit that needs another one adds it, in Go's order. A type brings its whole constant block.
@@ -315,6 +315,32 @@ The language server lives in its own repo, with this one as a submodule at `pory
 - A Go `/** */` comment that contains `/*` is written with `//`, because `-Wcomment` is an error under `STRICT=1`.
 - Poryscript headers are included by their plain name (`"lexer.h"`), in the same group as pls's own.
 - `tests/poryscript_test.cpp` has no Go counterpart, and is in `namespace poryscript`. It checks that the submodule is built and linked correctly. Poryscript's own tests are not run in pls.
+- `tests/session/` is the one subdirectory of `tests/`. It has no C++: scripts of client messages, and transcripts recorded from the Go server, never edited by hand. `.gitattributes` keeps git from changing their line endings. How to run and record them is in "Message loop (unit 5.4)" in REWRITE.md.
+
+- `github.com/sourcegraph/jsonrpc2` is a library, not a file of pls. The part the server uses is `src/jsonrpc2.h`/`.cpp`, in `poryscript::jsonrpc2`, whichever Go file it comes from. Types, methods and log texts keep the library's names, and comments are carried over. Interfaces with one implementation, options and unused functions are left out, and so is `Close`, in `StdioRWC` too, because the server never calls it. Because this file replaces a library instead of porting a file, it also has comments of its own: a doc comment on whatever the library doesn't have or does differently, saying what and why. `lsp/jsonrpc2.go` is a different file: `src/lsp_jsonrpc2.h`.
+
+### Calling the client in pls
+
+`Conn::Call` and `Notify` drop Go's `ctx`, and so do the handlers. `Call` has an overload for each type of `result`: `std::string`, `std::vector<std::string>` and, for everything else, `json11::Json`.
+
+```go
+var content string
+if err := s.connection.Call(ctx, "poryscript/readfs", uri, &content); err != nil {
+	return "", err
+}
+```
+```cpp
+std::string content;
+if (jsonrpc2::error err = connection->Call("poryscript/readfs", uri, content)) {
+    return {"", err};
+}
+```
+
+- Such an `error` is a `jsonrpc2::error`, not a `std::string`, in every function it is passed through, up to `handle`, because the client gets its own error code back. A `std::string` error converts to one, and so does a literal: `return {nullptr, "..."};`. `err.text` is Go's `err.Error()`.
+- `Call` can take long, but no other handler runs meanwhile. Don't port Go's mutexes.
+- `Conn::handleRequests` does run other handlers, inside the current one. Its only permitted use is the loop over the files in `onInitialized`, before each file. The caller must hold no reference, pointer or iterator into the server's caches or settings across it, because those handlers change them.
+- Only the server's `handle` catches `const std::exception&`, and returns `e.what()` as the error. `Conn` catches nothing.
+- Go's `nil` for `params` is `nullptr`.
 
 ### Regexes in pls
 
@@ -356,14 +382,8 @@ jsonSetOmitEmpty(object, "triggerCharacters", TriggerCharacters);
 | slice or map without `omitempty`, or inside another one, in a struct that the server encodes | `std::optional<std::vector<T>>`: `nullopt` is nil and written as `null`, an empty one as `[]` | assign it only if `!d.Interface("arguments").is_null()` | `object["signatures"] = jsonNullable(Signatures);` |
 | the same, in a struct that the server only decodes | `std::vector<T>` | `d.Slice` | |
 
-- A value that is not a struct, such as the client's reply to a request from the server, is decoded with goutil's `jsonUnmarshal` functions, which give Go's error texts:
+- A value that is not a struct is decoded with goutil's `jsonUnmarshal` functions, which give Go's error texts. `Conn::Call` does it for strings and slices of strings. The reply to `workspace/configuration` (Go's `result := &[]PoryscriptSettings{}`) is a `json11::Json`, followed by `auto [settings, err] = jsonUnmarshalSlice(result, "[]config.PoryscriptSettings", PoryscriptSettingsFromJson);`.
 
-  | Go | C++ |
-  |---|---|
-  | `var content string` (`poryscript/readfs`) | `auto [content, err] = jsonUnmarshalString(result);` |
-  | `var filepaths []string` (`poryscript/getPoryscriptFiles`) | `auto [filepaths, err] = jsonUnmarshalStringSlice(result);` |
-  | `result := &[]PoryscriptSettings{}` (`workspace/configuration`) | `auto [settings, err] = jsonUnmarshalSlice(result, "[]config.PoryscriptSettings", PoryscriptSettingsFromJson);` |
-
-  Go decodes the rest of a slice after an element with an error, and the caller's variable keeps all of it. `onInitialized` relies on that: it logs the error and still loops over the file names, with `""` for the bad one. So these functions return the values along with the error, and a function that passes them on must not return an empty slice in their place. A caller that returns on an error in Go (`fetchFileSettings`) does so in C++ too.
+  Go decodes the rest of a slice after an element with an error, and the caller's variable keeps all of it. `onInitialized` relies on that: it logs the error and still loops over the file names, with `""` for the bad one. So these functions, and `Call`, give the values along with the error, and a function that passes them on must not return an empty slice in their place. A caller that returns on an error in Go (`fetchFileSettings`) does so in C++ too.
 - So where Go writes `Diagnostics: []lsp.Diagnostic{}`, C++ has to set the field too (`Diagnostics.emplace();`), and where Go leaves the field out, so does C++. A handler that returns a nil slice in Go has to return `null`.
 - json11 sorts keys, puts a space after `:` and `,`, and doesn't escape `<`, `>` and `&`. A test therefore compares `json11::Json` values, or the text of `jsonMarshal` with the keys sorted.
