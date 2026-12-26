@@ -147,16 +147,21 @@ jobs:
       with:
         merge-multiple: true
 
-    # The release already exists if the tag was made on GitHub's release page. It
-    # can be a draft, prepared by hand or left by an interrupted run, so publish it.
+    # The release already exists if the tag was made on GitHub's release page. A
+    # draft, prepared by hand or left by an interrupted run, is filled and published.
+    # A published release only gains zips it doesn't have: replacing a zip deletes it
+    # first, so the upload fails there and changes nothing.
     - name: Create Release
       run: |
         zips=(poryscript-linux.zip poryscript-mac.zip poryscript-windows.zip)
-        if gh release view "$GITHUB_REF_NAME"; then
+        draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft) || draft=none
+        if [ "$draft" = none ]; then
+            gh release create "$GITHUB_REF_NAME" "${zips[@]}" --verify-tag --title "$GITHUB_REF_NAME" --notes ""
+        elif [ "$draft" = true ]; then
             gh release upload "$GITHUB_REF_NAME" "${zips[@]}" --clobber
             gh release edit "$GITHUB_REF_NAME" --draft=false
         else
-            gh release create "$GITHUB_REF_NAME" "${zips[@]}" --verify-tag --title "$GITHUB_REF_NAME" --notes ""
+            gh release upload "$GITHUB_REF_NAME" "${zips[@]}"
         fi
       env:
         GH_REPO: ${{ github.repository }}
