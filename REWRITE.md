@@ -57,8 +57,8 @@ session needs. Then:
 - Sibling repos: the playground is worked on in `~/poryscript-playground`, a
   copy Marcus made that holds its latest state (the Windows-side checkout has
   uncommitted history and is not the one to use). On the Windows side:
-  `poryscript-pls` under `D:\Documents\GoWork\src\github.com\huderlem\`,
-  and the VS Code extension at
+  `poryscript-pls` under `D:\Documents\GoWork\src\github.com\huderlem\`
+  (see "Language server build" below), and the VS Code extension at
   `D:\Documents\JavaScript Projects\poryscript-language`.
 - A local pokeemerald-expansion checkout, for checking Makefile variable
   clashes and as a differential-test corpus:
@@ -76,6 +76,15 @@ tools/      gen_unicode_tables.go, which generates src/unicode_tables.cpp
 ```
 
 The Go packages stay where they are until unit 7.1.
+
+poryscript-pls has the same layout, next to its Go packages:
+
+```
+src/         C++ sources, named after the Go package and file (see STYLE.md),
+             and poryscript-pls.manifest/.rc
+tests/       C++ unit tests
+poryscript/  this repo, as a git submodule
+```
 
 ## Units
 
@@ -129,10 +138,10 @@ The Go packages stay where they are until unit 7.1.
 
 | Unit | Scope | Status |
 |---|---|---|
-| 5.1 | Build skeleton with poryscript as a git submodule | todo |
-| 5.2 | `parse/` (commands, constants, symbols, tokens, document) + tests | todo |
-| 5.3 | JSON-RPC transport and single-threaded message loop with client callbacks | todo |
-| 5.4 | LSP structs for the methods in use | todo |
+| 5.1 | Build skeleton with poryscript as a git submodule | done |
+| 5.2 | LSP structs for the methods in use. Comes before `parse/`, whose files import the `lsp` package | todo |
+| 5.3 | `parse/` (commands, constants, symbols, tokens, document) + tests | todo |
+| 5.4 | JSON-RPC transport and single-threaded message loop with client callbacks | todo |
 | 5.5 | Handlers: lifecycle, document sync, config, caches | todo |
 | 5.6 | Handlers: completion, definition, signature help | todo |
 | 5.7 | Handlers: diagnostics, semantic tokens, code actions | todo |
@@ -300,6 +309,43 @@ into `poryscript.js` and `poryscript.wasm`. `main.cpp` exports one function,
   a crafted `?code=` or `?switches=` link could run JavaScript in the page
   after a click on Compile (confirmed in Chrome on the old page).
 
+## Language server build (unit 5.1)
+
+Work in `/mnt/d/Documents/GoWork/src/github.com/huderlem/poryscript-pls`, on its
+`cpp-rewrite` branch, from WSL. `make` compiles `src/`, the submodule's
+`poryscript/src/` without `main.cpp`, and the submodule's `json11.cpp` into
+`poryscript-pls`. `make check` runs only the tests in pls's own `tests/`.
+Variables and build directories are the same as here, and `make go` writes the
+Go server to `build/poryscript-pls-go`.
+
+- **Until unit 5.5 there is no server.** Where Go starts serving, `src/main.cpp`
+  prints `poryscript-pls: this C++ build has no language server yet` to stderr
+  and exits 1.
+- **Submodule**: `.gitmodules` has the GitHub URL, but the commit was fetched from
+  this clone. A fresh clone of pls, and its CI, can't check out the submodule
+  until `cpp-rewrite` is pushed here, so push this repo first.
+- **To use newer poryscript commits**, commit them here, then run this in pls and
+  commit the result there:
+
+  ```
+  git -C poryscript fetch ~/poryscript cpp-rewrite
+  git -C poryscript checkout --detach FETCH_HEAD
+  git add poryscript
+  ```
+
+  Never edit files inside the submodule.
+- **Test** with `make all check STRICT=1 SANITIZE=1`, with `CXX=g++` and with
+  `CXX=clang++`, and run `make clean` between the two, because both use the same
+  build directory. The Go tests still have to pass too: `go vet ./... && go test ./...`.
+- **Windows check**: on a copy of the whole directory under
+  `C:\Users\huder\AppData\Local\Temp`, submodule included, with
+  `make all check STRICT=1`. In the real directory the build would
+  overwrite, and `make clean` would delete, Marcus's Go-built `poryscript-pls.exe`,
+  which git ignores. From WSL the output has no `.exe`, so it is safe there.
+- **Manifest**: the server gets file contents from the editor, except for the font
+  config, which `NewLintParser` opens by the path in the client's settings. Without the UTF-8
+  manifest, a path such as `café日/f.json` can't be opened (tried on Windows 11).
+
 ## Known hazards
 
 - **CLI flags** must match Go's `flag` package: `-optimize=false`, `-lm=false`,
@@ -434,8 +480,10 @@ into `poryscript.js` and `poryscript.wasm`. `main.cpp` exports one function,
     below -1 for auto (`std::length_error`). For auto, -1 gives an empty string.
 - **`refactor` oddities**: converting a string can change its text. See "Go
   refactor bugs" below.
+- **A bare `go build` in pls writes the same file as `make`** on each platform, so
+  `make` can then take the Go binary for its own. Use `make go`.
 - **Regexes in pls**: Go uses RE2 syntax; `std::regex` differs. The pattern
-  compiled from a variable in `parse/token.go` needs tracing before 5.2.
+  compiled from a variable in `parse/token.go` needs tracing before 5.3.
 
 ## Go parser bugs to fix before 4.0.0
 
@@ -627,6 +675,8 @@ Things Marcus wants to come back to once the port is finished (after unit
   The runners' compilers change over time, and the `STRICT=1` jobs gate
   releases, so a new compiler warning on tag day blocks publishing. The fix is
   a commit and moving the tag to it, not a re-run.
+- **poryscript-pls CI**: its `cpp-dev.yml` passes `actionlint`, but has never run.
+  It can't pass before `cpp-rewrite` is pushed here. macOS is untested there too.
 - **Playground**: tried only in Chrome 159 on Windows and node 24, not in Firefox
   or Safari, and not built on Windows or macOS.
 - **Release binaries**: the Linux one has run on Ubuntu 18.04, 20.04, 22.04 and
@@ -678,3 +728,5 @@ None.
 | 2026-12-26 | The playground embeds a copy of `font_config.json` in its `main.cpp`, as the shipped Go `main.wasm` did; it is updated by hand. |
 | 2026-12-26 | The playground writes error text with `textContent`, closing a script-injection hole the Go page had. |
 | 2026-12-26 | The playground's build outputs (`poryscript.js`, `poryscript.wasm`) are not committed. The Go files were deleted after committing their last state. |
+| 2026-12-26 | Go standard-library helpers that only pls needs go in poryscript's `src/goutil`, tested with the others; each addition is a poryscript commit and a submodule pointer move in pls. |
+| 2026-12-26 | In phase 5 the LSP structs (5.2) are ported before `parse/` (5.3), which imports them. |

@@ -298,3 +298,14 @@ At the two call sites that return `err` itself, write `throw *err;`. Never catch
 - Never use a structured binding inside `CAPTURE`, `INFO` or a lambda: they capture by reference, which clang rejects for structured bindings in C++17 (g++ accepts it). Copy it to a named local first, or unpack with `std::tie`.
 - Expected errors: `CHECK_THROWS_WITH_AS(p.ParseProgram(), "line 3: ...", ParseError);` checks the whole message, not a substring. To check position fields, catch `const ParseError& e`. If part of the message comes from the standard library, catch the exception and check the fixed prefix with `stringsIndex(err, "...") == 0`.
 - doctest's macros are the only macros used in the codebase.
+
+## poryscript-pls
+
+The language server lives in its own repo, with this one as a submodule at `poryscript/`. Everything above applies there too, with these differences.
+
+- Its Go files are spread over packages, so a C++ file is named `<package>_<file>`: `parse/token.go` becomes `src/parse_token.h`/`.cpp`, `lsp/structures.go` becomes `src/lsp_structures.h`, and `parse/token_test.go` becomes `tests/parse_token_test.cpp`. A file named after its package keeps one name: `config/config.go` becomes `src/config.h`, and `server/server.go` becomes `src/server.h`. `main.go` is still `src/main.cpp`.
+- Files sit directly in `src/` and `tests/`, never in subdirectories, and none except `main.cpp` has the name of a file in poryscript's `src/` or `vendor/`. An `#include "token.h"` searches the including file's own directory first, so a second `token.h`, or a `src/parse/token.h`, could be picked up in place of poryscript's. The Makefile stops with an error if a file directly in `src/` or `tests/` has such a name, ignoring case. It doesn't look in subdirectories, and a `.cpp` there isn't built.
+- `lsp/lspext/` is its own Go package, so the same rule makes `lsp/lspext/partial.go` `src/lspext_partial.h`, in `poryscript::lspext`. It is the only file of that package to port: `lsp/service.go` uses its `PartialResultParams`, in `DefinitionParams`, and nothing uses the rest.
+- Each Go package gets its own namespace inside `poryscript`, because the packages reuse names (`lsp.Command` and `parse.Command`): `namespace poryscript::parse {` ... `}  // namespace poryscript::parse`. Go's `lsp.Position` is then `lsp::Position`, and poryscript's own names (`Token`, `Lexer`) need no prefix. `main.cpp` uses plain `namespace poryscript`. A test is in the namespace of the Go package it tests: `tests/parse_token_test.cpp` in `poryscript::parse`.
+- Poryscript headers are included by their plain name (`"lexer.h"`), in the same group as pls's own.
+- `tests/poryscript_test.cpp` has no Go counterpart, and is in `namespace poryscript`. It checks that the submodule is built and linked correctly. Poryscript's own tests are not run in pls.
