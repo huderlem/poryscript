@@ -139,13 +139,13 @@ poryscript/  this repo, as a git submodule
 | Unit | Scope | Status |
 |---|---|---|
 | 5.1 | Build skeleton with poryscript as a git submodule | done |
-| 5.2 | LSP structs for the methods in use. Comes before `parse/`, whose files import the `lsp` package | todo |
+| 5.2 | LSP structs for the methods in use. Comes before `parse/`, whose files import the `lsp` package | done |
 | 5.3 | `parse/` (commands, constants, symbols, tokens, document) + tests | todo |
 | 5.4 | JSON-RPC transport and single-threaded message loop with client callbacks | todo |
 | 5.5 | Handlers: lifecycle, document sync, config, caches | todo |
 | 5.6 | Handlers: completion, definition, signature help | todo |
 | 5.7 | Handlers: diagnostics, semantic tokens, code actions | todo |
-| 5.8 | Release CI; same binary names and `-v`; ship as 1.1.0 | todo |
+| 5.8 | Release CI; same binary names and `-v`; ship as 1.1.0, with release notes that mention the two "Deliberate fixes of Go behaviour in pls" | todo |
 
 ### Phase 6 — VS Code extension (poryscript-language)
 
@@ -346,6 +346,64 @@ Go server to `build/poryscript-pls-go`.
   config, which `NewLintParser` opens by the path in the client's settings. Without the UTF-8
   manifest, a path such as `café日/f.json` can't be opened (tried on Windows 11).
 
+## LSP types (unit 5.2)
+
+`src/lsp_*.h`/`.cpp` and `src/lspext_partial.h` hold the part of Go's `lsp` package
+that the server uses, 60 structs with JSON. "JSON in pls" in STYLE.md says how they are read
+and written. This unit added `jsonParse`, `jsonMarshal`, `jsonStructDecoder` and a few
+smaller JSON functions to goutil, so pls needs that commit in its submodule.
+
+- **Left out**, because nothing uses it: the types of requests the server doesn't
+  handle (hover, references, symbols, rename, formatting, code lens, messages,
+  cancel, `SemanticHighlighting*` tokens), the `String()` methods,
+  `InitializeParams.Root`, and `SemanticTokensProviderFull.UnmarshalJSON`. So three of
+  the four Go tests are not ported: `TestMarkedString_MarshalUnmarshalJSON`,
+  `TestHover` and `TestSemanticHighlightingTokens`.
+- **The client and the log see decoding errors.** A bad request gets
+  `{"code":0,"message":"json: cannot unmarshal ...","data":null}`, and a bad
+  notification is written to stderr. The port has the texts of the Go versions up to
+  1.23, which built 1.0.14. Newer ones also name embedded structs
+  (`Position.TextDocumentPositionParams.position.line`).
+- **For units 5.4 to 5.7**:
+  - `textDocument/codeAction` returns a nil slice, so `"result":null`, when there is
+    nothing to convert. Completion and definition always return `[]`.
+  - `SignatureHelp{}` is written with `"signatures":null`.
+  - Every error reply of the Go server contains `"data":null`.
+  - A request with no `params` crashes the Go server (nil dereference in `handle`),
+    while `"params":null` works and gives the zero value.
+  - The client's replies to the server's own requests are a string or an array, not a
+    struct. "JSON in pls" in STYLE.md says how to decode them.
+  - `CodeAction.Data` is `nullopt` when missing. Go's `json.Unmarshal` then fails with
+    `unexpected end of JSON input`; a `null` gives a zero `codeActionData`.
+  - `PoryscriptSettings` in `config/config.go` has JSON tags too, but belongs to unit 5.5.
+- **Harness**: `u52/run.sh` in the session's scratch directory
+  (`/tmp/claude-1000/s/039245652374/scratchpad/u52`), which a reboot can clear.
+
+### Deliberate fixes of Go behaviour in pls
+
+The LSP specification declares these fields as `integer | string`, but Go declares them
+as strings, so the Go server answers such a message with an error. C++ accepts an integer
+since 2026-12-26. The release notes of 1.1.0 (unit 5.8) must mention both fixes; pls has
+no CHANGELOG file.
+
+1. **A diagnostic with a numeric `code`** (TypeScript's, for example), which made
+   `textDocument/codeAction` fail when it overlapped the cursor.
+2. **A numeric `workDoneToken`** in `initialize`, `textDocument/definition`,
+   `signatureHelp` and `semanticTokens/full`, and a numeric `partialResultToken` in
+   `semanticTokens/full`.
+
+`IntegerOrStringFromJson` reads them into a `json11::Json`, which is `""` when missing.
+A `bool`, array, object, fraction or integer beyond 64 bits still gives Go's error.
+
+- `diagnostics.go` only writes `Code`, with string literals, and nothing in the server
+  reads it or a token, so those lines are ported as they are. A comparison such as
+  `Code == "x"` would be false for a number.
+- `codeAction/resolve` sends the client's `CodeAction` back, including the diagnostics
+  in it, and a numeric `code` stays the same number there.
+
+Harmless Go oddities, kept: the `initialize` result contains `"id":0` and
+`"tokenModifiers":null`, and `SemanticTokensProviderFull.UnmarshalJSON` stores nothing.
+
 ## Known hazards
 
 - **CLI flags** must match Go's `flag` package: `-optimize=false`, `-lm=false`,
@@ -363,8 +421,35 @@ Go server to `build/poryscript-pls-go`.
   For duplicate keys, Go merges objects, reuses array elements, and keeps an
   earlier string, number or boolean when a later value is `null`; json11 keeps
   one value only. Go replaces lone surrogates and invalid UTF-8 in strings with
-  U+FFFD; json11 keeps the bytes.
+  U+FFFD; json11 keeps the bytes. goutil's `jsonParse`, which pls uses, does what Go does.
   `tests/json11_test.cpp` records the behaviour the port relies on.
+- **JSON in pls** (unit 5.2). What is left of the differences above, none of which a
+  known editor triggers:
+  - `1.0` and `1e2` are accepted for an integer; Go returns an error.
+  - Of several keys for one field, only one is used: the last with the exact name, or
+    else the first in byte order. Go merges them all.
+  - An integer beyond 32 bits becomes the nearest `int`, where Go keeps it. It is
+    not an error, because another extension's diagnostic could end at a column such
+    as `9007199254740991`, and Go accepts that.
+  - A 64-bit unsigned number above 2^53 is rounded, as it is in JavaScript.
+  - The first integers past the 64-bit limits (`9223372036854775808` and
+    `-9223372036854775809` for an int, `18446744073709551616` for an unsigned one) are
+    accepted as the limit; Go returns an error. As doubles they are the same.
+  - `-0` is accepted as 0 for an unsigned field or an `ID`; Go returns an error.
+  - A negative difference or length in the semantic tokens, which Go wraps to 64 bits, is
+    written `1.8446744073709552e+19`, not `18446744073709551615`. Both are the same
+    double, but a client with a strict integer parser could treat them differently.
+  - Keys are matched with ASCII case folding only, so `ſ` (U+017F) doesn't match `s`, nor
+    the Kelvin sign (U+212A) `k`, as they do in Go. See the decision log, 2026-12-21.
+  - A number too large for a `double`, `1e999`, is infinite and written as `null`;
+    Go returns an error, or in `CodeAction.Data` keeps the text.
+  - `CodeAction.Data` keeps its value but not its text: numbers are respelled, and
+    invalid UTF-8 and lone surrogates become U+FFFD already here.
+  - Error texts: with several errors, the port reports the first in the order of the Go
+    struct, or of the sorted keys inside `WorkspaceEdit.changes`, not of the message. An
+    unnamed struct type is written `struct { ... }`, and a number as json11 prints it.
+    Syntax errors have json11's text.
+  - Nesting deeper than 200 is a syntax error; Go allows 10,000.
 - **Unicode**: the lexer accepts any Unicode letter in identifiers, so the port
   carries generated tables matching the Go version that built 3.6.1.
 - **`strconv.ParseInt` base-0 rules** (`0435` octal, `09` an error) and its
@@ -730,3 +815,4 @@ None.
 | 2026-12-26 | The playground's build outputs (`poryscript.js`, `poryscript.wasm`) are not committed. The Go files were deleted after committing their last state. |
 | 2026-12-26 | Go standard-library helpers that only pls needs go in poryscript's `src/goutil`, tested with the others; each addition is a poryscript commit and a submodule pointer move in pls. |
 | 2026-12-26 | In phase 5 the LSP structs (5.2) are ported before `parse/` (5.3), which imports them. |
+| 2026-12-26 | The C++ language server accepts numeric diagnostic codes and numeric progress tokens, which the Go one rejects; the 1.1.0 release notes must say so. |

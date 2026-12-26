@@ -21,7 +21,7 @@ This is how the C++ port of Poryscript is written. The port should read like the
 
 - Each Go file becomes one header and one source in `src/`, with the same base name: `token`, `lexer`, `ast`, `parse_error`, `parser`, `formattext`, `emitter`, `chunk`, `branch`, `refactor`, `main` (no header). Go standard-library helpers live in `src/goutil.h`/`.cpp`, and the Unicode tables they use in `src/unicode_tables.h`/`.cpp`.
 - `src/poryscript.manifest`, embedded in the Windows tool through `src/poryscript.rc`, makes Windows pass arguments and file names as UTF-8, so the code never converts them. The test runner doesn't embed it. Windows versions before 10 1903 ignore it.
-- A header holds struct definitions, function declarations and constants. Every function body goes in the `.cpp`, even one-liners like `TokenLiteral()`. The only exception is `virtual ~Statement() = default;` and the other `= default` virtual destructors.
+- A header holds struct definitions, function declarations and constants. Every function body goes in the `.cpp`, even one-liners like `TokenLiteral()`. The only exceptions are `virtual ~Statement() = default;` and the other `= default` virtual destructors, and goutil's few JSON templates, which the compiler needs to see.
 - Header structs follow Go's order, except that a type used by value, or as a smart pointer's or container's element, moves up above its first user (`BlockStatement` and `Identifier` above `ScriptStatement`). So does a `using` alias for a function type that a declaration in the header uses; if the alias needs a type defined below it, forward-declare that type just above it (`struct Parser;` above `poryswitchListValueParser`). Types that move above the same user keep Go's order among themselves.
 - Definitions in a `.cpp` follow the Go file's order, so diffs line up. After the includes, each `.cpp` declares all of its `static` functions, in definition order.
 - An unexported (camelCase) Go function is `static` in its `.cpp`. If another file or a test calls it, it is declared instead at the bottom of the header, under `// Internal to the <package> package.`
@@ -53,7 +53,7 @@ this->returnID = newChunk->id;
 - Carry over every Go comment verbatim, and add none. Most Go functions have no doc comment, and inventing them is how a port turns into slop.
 - A Go doc comment goes on the header declaration. For a `static` function, it goes on the definition in the `.cpp`. An override carries the comment Go has on that method, or none.
 - The only added comments are the ones this guide prescribes: the internal-section marker, `FromJson` doc lines, notes about recorded divergences, the doc comments in `goutil.h`/`.cpp` and `unicode_tables.h`, which name the Go function or table matched and any limit, and test comments that record where expected values came from (such as the Go version) or why a case exists.
-- A bug that Go 3.6 has and the C++ fixes (unit 2.3 and later) gets one comment line at each fix site, starting with `Go` and saying what Go does there: `// Go accepts any token here.` Change the ported code as little as possible around it. A function or type the fix needs that Go doesn't have sits just above its first user and has one doc comment, as a Go function would; the reasons behind its code go in that comment, not inside it.
+- A bug that Go 3.6 (or the Go poryscript-pls) has and the C++ fixes (unit 2.3 and later) gets one comment line at each fix site, starting with `Go` and saying what Go does there: `// Go accepts any token here.` Change the ported code as little as possible around it. A function or type the fix needs that Go doesn't have sits just above its first user and has one doc comment, as a Go function would; the reasons behind its code go in that comment, not inside it.
 
 ## Formatting
 
@@ -64,7 +64,7 @@ this->returnID = newChunk->id;
 
 ## Types and values
 
-- Go `int` is `int`, `int64` is `int64_t`, `rune` is `char32_t`, and `byte` is `char` (cast to `unsigned char` before comparing with values above 0x7F). Go's `int` is 64-bit and C++'s is 32-bit. User input larger than 32 bits (huge `format()` widths, for example) is a recorded divergence; don't thread `int64_t` through to avoid it.
+- Go `int` is `int`, `int64` is `int64_t`, `uint` and `uint64` are `uint64_t` (a negative `int` converted to `uint` wraps to 64 bits), `rune` is `char32_t`, and `byte` is `char` (cast to `unsigned char` before comparing with values above 0x7F). Go's `int` is 64-bit and C++'s is 32-bit. User input larger than 32 bits (huge `format()` widths, for example) is a recorded divergence; don't thread `int64_t` through to avoid it.
 - Indices and counts are `int`, never `size_t`. Convert at the point of use with the functional cast, mirroring Go's `int(x)`: `i == int(curChunk->statements.size()) - 1`. `-Wold-style-cast` doesn't flag that form. Never subtract from an unconverted `size()`, because an empty container underflows.
 - Initialise every scalar, both struct fields (`int LineNumber = 0;`) and locals, because Go zero-initialises and C++ doesn't.
 - Every Go type becomes a `struct` with no `public:`/`private:` sections. Go's capitalisation already marks what is internal, and Go tests reach unexported fields.
@@ -307,5 +307,54 @@ The language server lives in its own repo, with this one as a submodule at `pory
 - Files sit directly in `src/` and `tests/`, never in subdirectories, and none except `main.cpp` has the name of a file in poryscript's `src/` or `vendor/`. An `#include "token.h"` searches the including file's own directory first, so a second `token.h`, or a `src/parse/token.h`, could be picked up in place of poryscript's. The Makefile stops with an error if a file directly in `src/` or `tests/` has such a name, ignoring case. It doesn't look in subdirectories, and a `.cpp` there isn't built.
 - `lsp/lspext/` is its own Go package, so the same rule makes `lsp/lspext/partial.go` `src/lspext_partial.h`, in `poryscript::lspext`. It is the only file of that package to port: `lsp/service.go` uses its `PartialResultParams`, in `DefinitionParams`, and nothing uses the rest.
 - Each Go package gets its own namespace inside `poryscript`, because the packages reuse names (`lsp.Command` and `parse.Command`): `namespace poryscript::parse {` ... `}  // namespace poryscript::parse`. Go's `lsp.Position` is then `lsp::Position`, and poryscript's own names (`Token`, `Lexer`) need no prefix. `main.cpp` uses plain `namespace poryscript`. A test is in the namespace of the Go package it tests: `tests/parse_token_test.cpp` in `poryscript::parse`.
+- In `lsp`, port a type, constant or function only if `server/`, `parse/`, `config/` or `main.go` uses it, or something ported needs it. A later unit that needs another one adds it, in Go's order. A type brings its whole constant block.
+- `DocumentURI` is in `lsp_structures.h`, not `lsp_service.h`, because `lsp_structures.h` can't include the latter.
+- Every pointer field in `lsp` is a `std::optional<T>`. An unnamed struct type stays unnamed (`struct { ... } WorkspaceEdit;`), but `std::optional` needs a name, which is the field's plus `Struct`: `std::optional<HoverStruct> Hover;`. Set one with `x.Hover = TextDocumentClientCapabilities::HoverStruct();`; clang++ rejects `emplace()` for a struct nested in another.
+- A Go `/** */` comment that contains `/*` is written with `//`, because `-Wcomment` is an error under `STRICT=1`.
 - Poryscript headers are included by their plain name (`"lexer.h"`), in the same group as pls's own.
 - `tests/poryscript_test.cpp` has no Go counterpart, and is in `namespace poryscript`. It checks that the submodule is built and linked correctly. Poryscript's own tests are not run in pls.
+
+### JSON in pls
+
+Go's struct tags become two functions, each written only if the server or a ported Go test uses that direction: a member `json11::Json to_json() const`, the name that makes json11 convert the struct, and vectors and maps of it, by itself; and the free function `std::tuple<T, std::string> <Type>FromJson(const json11::Json& json)`. `FromJson` is declared in the header, just below the struct, only if another file or a test calls it, as a request handler does; otherwise it is `static` in the `.cpp`. They need no doc line. A type's `MarshalJSON` and `UnmarshalJSON` are ported as these two functions and keep their comments. A string type with a `MarshalJSON` has a `<Type>ToJson(v)` instead.
+
+```go
+type CompletionOptions struct {
+	ResolveProvider   bool     `json:"resolveProvider,omitempty"`
+	TriggerCharacters []string `json:"triggerCharacters,omitempty"`
+}
+```
+```cpp
+jsonSetOmitEmpty(object, "resolveProvider", ResolveProvider);
+jsonSetOmitEmpty(object, "triggerCharacters", TriggerCharacters);
+```
+
+- Text becomes JSON through goutil's `jsonParse` and `jsonMarshal`, never `json11::Json::parse` and `dump()`, which treat invalid UTF-8 and lone surrogates differently from Go.
+- `FromJson` declares `std::string err;` and a `jsonStructDecoder d(json, "lsp.Range", err);`, then has one line for each field, in Go's order. Give the field's Go type where the C++ type doesn't show it: `d.String("uri", "lsp.DocumentURI")`. The editor sees the error text, so it is Go's.
+
+| Go field | C++ field | Decode | Encode |
+|---|---|---|---|
+| `string`, `bool`, `int`, `uint`, or a type based on one | the same, `= 0` or `= false` | `d.String`, `d.Bool`, `d.Int`, `d.Uint`. `d.Uint` assumes Go's `uint`; for a `uint64` give the type: `d.Uint("count", "uint64")`. | `object["line"] = Line;`. A `uint64_t` has to be converted to a `double`. |
+| the same, `omitempty` | the same | the same | `jsonSetOmitEmpty(object, "code", Code);` |
+| `string`, `omitempty`, that the LSP specification declares as `integer \| string` (a fix, see REWRITE.md) | `json11::Json Code = "";` | `d.Struct("code", IntegerOrStringFromJson)` | `if (Code != "") { object["code"] = Code; }`. Not `jsonSetOmitEmpty`, which would drop a 0. |
+| named struct; `omitempty` has no effect | `T` | `d.Struct("range", RangeFromJson)` | `object["range"] = Range;` |
+| unnamed struct | see above | `jsonStructDecoder symbol = d.Anonymous("symbol");`, then `symbol.Bool(...)`. For a pointer, only if `!symbol.json.is_null()`. | not needed so far |
+| embedded struct | a field named after the type | its fields are read from the outer `d`, straight into it | not needed so far |
+| `*T`, `omitempty` | `std::optional<T>`; missing and `null` are both `nullopt` | `d.Pointer("edit", WorkspaceEditFromJson)` | `if (Edit.has_value()) { object["edit"] = *Edit; }`. Not `jsonSetOmitEmpty`, which would drop a pointer to an empty struct. |
+| `interface{}` | `json11::Json`; nil is null | `d.Interface("data")` | `object["x"] = X;`. With `omitempty`, inside `if (!Data.is_null())`. |
+| `json.RawMessage`, `omitempty` | `std::optional<json11::Json>`; a `null` is kept, only a missing key is `nullopt` | `d.RawMessage("data")` | as for `*T` |
+| slice or map, `omitempty` | `std::vector<T>` or `std::map<K, V>`: nil and empty are both left out | `d.Slice("diagnostics", "[]lsp.Diagnostic", DiagnosticFromJson)`, `d.StringSlice`, `d.IntSlice` | `jsonSetOmitEmpty` |
+| slice or map without `omitempty`, or inside another one, in a struct that the server encodes | `std::optional<std::vector<T>>`: `nullopt` is nil and written as `null`, an empty one as `[]` | assign it only if `!d.Interface("arguments").is_null()` | `object["signatures"] = jsonNullable(Signatures);` |
+| the same, in a struct that the server only decodes | `std::vector<T>` | `d.Slice` | |
+
+- A value that is not a struct, such as the client's reply to a request from the server, is decoded with goutil's `jsonUnmarshal` functions, which give Go's error texts:
+
+  | Go | C++ |
+  |---|---|
+  | `var content string` (`poryscript/readfs`) | `auto [content, err] = jsonUnmarshalString(result);` |
+  | `var filepaths []string` (`poryscript/getPoryscriptFiles`) | `auto [filepaths, err] = jsonUnmarshalStringSlice(result);` |
+  | `result := &[]PoryscriptSettings{}` (`workspace/configuration`) | `auto [settings, err] = jsonUnmarshalSlice(result, "[]config.PoryscriptSettings", PoryscriptSettingsFromJson);` |
+
+  Go decodes the rest of a slice after an element with an error, and the caller's variable keeps all of it. `onInitialized` relies on that: it logs the error and still loops over the file names, with `""` for the bad one. So these functions return the values along with the error, and a function that passes them on must not return an empty slice in their place. A caller that returns on an error in Go (`fetchFileSettings`) does so in C++ too.
+- So where Go writes `Diagnostics: []lsp.Diagnostic{}`, C++ has to set the field too (`Diagnostics.emplace();`), and where Go leaves the field out, so does C++. A handler that returns a nil slice in Go has to return `null`.
+- json11 sorts keys, puts a space after `:` and `,`, and doesn't escape `<`, `>` and `&`. A test therefore compares `json11::Json` values, or the text of `jsonMarshal` with the keys sorted.
