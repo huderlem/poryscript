@@ -145,7 +145,7 @@ poryscript/  this repo, as a git submodule
 | 5.5 | Handlers: lifecycle, document sync, config, caches. Done in one pass with 5.6 and 5.7, because the handlers call each other (`didOpen` runs the diagnostics) and only the whole server can be compared with Go's | done |
 | 5.6 | Handlers: completion, definition, signature help | done |
 | 5.7 | Handlers: diagnostics, semantic tokens, code actions | done |
-| 5.8 | Release CI; same binary names and `-v`; ship as 1.1.0, with release notes that mention the four "Deliberate fixes of Go behaviour in pls" and the new rules for `symbolIncludes` expressions (see "Parsing (unit 5.3)") | todo |
+| 5.8 | Release CI; same binary names and `-v`; ship as 1.1.0, with release notes that mention the four "Deliberate fixes of Go behaviour in pls" and the new rules for `symbolIncludes` expressions (see "Parsing (unit 5.3)") | done |
 
 ### Phase 6 — VS Code extension (poryscript-language)
 
@@ -730,6 +730,126 @@ They are not fixed. The first five can be noticed by a user.
 9. Settings are cached under both the escaped and the unescaped URI, so the client is asked twice.
 10. Signature help and semantic tokens read a file that isn't cached, but don't cache it.
 
+## Release builds of pls (unit 5.8)
+
+pls's `.github/workflows/cpp-dev.yml` follows this repo's ("Release builds (unit 2.4)"): it builds
+the three files on pushes to `master` or `cpp-rewrite`, on pull requests to `master` and on any tag, and on a
+tag its `release` job publishes them once every other job has passed. `go-dev.yml` no longer runs on
+tags or publishes. The Makefile needed no change.
+
+| File | Built with | Runs on | 1.0.14 (Go 1.23) ran on |
+|---|---|---|---|
+| `poryscript-pls-linux` | `make CXX=g++ LDFLAGS=-static` | x86-64, kernel 3.2 or later, any or no libc | x86-64, kernel 2.6.32 or later |
+| `poryscript-pls-mac` | `make CXX="clang++ -arch arm64 -arch x86_64 -mmacosx-version-min=11.0"` | macOS 11 or later, Apple silicon and Intel | Apple silicon only (inferred from the runner image), macOS 11 or later |
+| `poryscript-pls-windows.exe` | `make CXX=g++` in MSYS2 UCRT64 | x86-64 Windows 10 or later | x86-64 Windows 10 or later |
+
+They are bare executables with the same names as before, not zips, and unsigned as before.
+
+**What the extension relies on** (3.2.0, `client/src/env.ts`, `net.ts` and `util/version.ts`):
+
+- At every start it lists the releases of `huderlem/poryscript-pls` and takes the highest one whose *title* is
+  `1.x.y`. A pre-release counts too; a draft isn't visible to it. **A release without a title breaks the extension for
+  everyone**, whatever its version (`release.name.split` on `null`), so the workflow always sets it.
+- That release must already have the three files, or the extension fails to start with `Bad release`. The
+  workflow uploads them before it publishes.
+- It runs the installed file with `-v` and offers a download if the output differs from the title. The
+  workflow therefore checks on a tag that `-v` prints the tag, so a tag such as `v1.1.0` fails before publishing.
+- It makes the file executable, and starts it without arguments, over stdin and stdout.
+- An installed file that can't start stops the extension with an error, before it offers a newer one. Intel Mac
+  users who have the arm64-only file must delete `~/.local/bin/poryscript-pls-mac` first.
+- **On an arm64 VS Code it doesn't work at all**, on any system. `activate()` first evaluates
+  `path.join('poryscript-pls', getPlsDebugBinaryName())`, and that function returns `undefined` on arm64, so it always throws a
+  `TypeError`, whether or not `languageServerPoryscript.poryscript-pls.path` is set. `getServer`, with its "We don't ship
+  binaries for your platform yet" message, is never reached. The universal macOS file is only useful there once unit 6.1 lets
+  both `getPlsDebugBinaryName` and `getPlsBinaryName` accept `arm64` on `darwin`.
+  There is no arm64 file for Linux or Windows, as before.
+
+### Cutting a pls release
+
+Move this section to pls's README or a maintainer document in unit 7.1.
+
+- **Publishing is the rollout.** Every user of the present extension is offered the new version at the next start,
+  without an update of the extension.
+- **Never push a throwaway tag**, not even to test the workflow. A tag equal to the version that `-v` prints publishes a
+  release, which is offered to every user; any other tag fails in `package`. Push a branch the workflow runs on and use the files attached to the run instead.
+- **Don't publish the release on GitHub's release page.** It would have no files, so the extension
+  fails to start for everyone who isn't on that version yet, and the workflow refuses to add them to a published release. If it
+  has happened, turn the release back into a draft at once, and let the workflow (re-)run. Push the tag with git. A draft is fine.
+- **Never re-run the workflow after the release is published.** A repaired build is a new version. The `release` job
+  fails on a published release without changing it.
+- **A tag runs the workflows of the commit it points at.** On a commit from before unit 5.8, any tag is published, by
+  the old Go workflow.
+
+1. Push poryscript's `cpp-rewrite`. Until then nobody, CI included, can check out the submodule. Then push pls's
+   `cpp-rewrite`, and check that every job passes, the macOS ones above all.
+2. Download the files from the run's page and try them in VS Code, by setting
+   `languageServerPoryscript.poryscript-pls.path` (the trial that unit 6.1 also needs). On Linux and macOS run `chmod +x`
+   on them first, and on macOS `xattr -d com.apple.quarantine`. On a Mac this takes an x86_64 VS Code
+   until unit 6.1 is done.
+3. Release poryscript 4.0.0 ("Cutting a release" above).
+4. In pls, move the submodule to the commit of poryscript's `4.0.0` tag and commit that. It has to be a commit that
+   stays reachable: after a squash merge and the deletion of `cpp-rewrite`, one from the branch would not be.
+5. Merge to `master`, remove the `cpp-rewrite` line from the triggers in `cpp-dev.yml`, and wait for CI to pass on `master`.
+6. Check that `./poryscript-pls -v` prints the new version, then tag that commit without a `v`:
+   `git tag 1.1.0 && git push origin 1.1.0`.
+7. Wait for the whole run. If a job before `release` fails, nothing has been published.
+8. Add the release notes below on GitHub, leave the title as `1.1.0`, and check that the release is marked "Latest".
+9. Start VS Code with the released extension, accept the download, and open a `.pory` file.
+10. Release the extension update of unit 6.1. It comes last, because its arm64 support needs the universal file.
+
+**If a release is bad**, publish a fixed one as 1.1.1 or later. Never rebuild 1.1.0: the extension compares only the
+version, so those who have the bad 1.1.0 would not be offered the new one. Deleting the release is the last resort. The
+extension then offers the highest one left, 1.0.14, whose macOS file is arm64-only (inferred, see the table): on an Intel Mac it would replace a
+working server with one that can't start.
+
+### Release notes for 1.1.0 (draft)
+
+pls has no CHANGELOG, so they only go on GitHub's release page.
+
+> The language server has been rewritten in C++. It does the same as before, apart from what is listed here.
+> The VS Code extension offers the update by itself.
+>
+> **Requirements**
+> - Windows 10 or later (64-bit), macOS 11 or later, or any 64-bit x86 Linux.
+> - The macOS version now runs on both Apple silicon and Intel. If the extension fails to start on an Intel Mac,
+>   delete `~/.local/bin/poryscript-pls-mac` and restart VS Code.
+> - VS Code for Apple silicon also needs the coming update of the extension. Until then, only the Intel (x86_64) version of VS Code
+>   gets the server on a Mac.
+>
+> **Fixed**
+> - Converting strings with a code action no longer fails when another extension reports a problem with a numeric code at the cursor.
+> - Editors that send numeric progress tokens now work.
+> - Constants and movement commands are now found in assembly files with Windows (CRLF) line endings.
+> - An invalid `textReplacements` pattern in the font config is now shown as an error on the first line of the script. It was silently ignored before.
+>
+> **Changed**
+> - Scripts are checked by the parser of Poryscript 4.0.0, so some errors differ from those of older versions.
+> - If a name is defined in several files, "go to definition" now always picks the same one: the file that is open, or
+>   else the first by path. Before, it was a random one.
+>
+> **If you changed the `symbolIncludes` setting**, check your expressions. The default ones work as before.
+> - They now use the ECMAScript syntax of C++'s `std::regex` instead of Go's RE2. For example, a literal `{` must be
+>   written `\{` (`\\{` in `settings.json`), and `(?i)` and `(?P<name>...)` are not supported.
+> - An expression that is not valid finds nothing, and is reported in the "Language Server Poryscript" output panel.
+> - `\A`, `\z`, `\pL` and `\Q...\E` are not supported either, but on Windows and Linux they are **not** reported: the expression just finds
+>   nothing. Use `^` for `\A` and `$` for `\z`, list the letters you need instead of `\pL` (`[A-Za-z]`), and put a `\` before each
+>   special character instead of using `\Q...\E`.
+> - Repetition inside repetition, as in `((\w+\s?)+)`, can be very slow, and the server does nothing else in the meantime.
+> - Lines longer than 1,000 bytes are skipped.
+> - `\s` also matches a vertical tab.
+>
+> **Known limits**
+> - In very large projects (many hundreds of `.pory` files), it can take longer than before after startup until the
+>   symbols of all files are known. The editor stays responsive in the meantime.
+> - A script with thousands of nested statements or parentheses can crash the server.
+
+### Left for later units
+
+- Unit 6.1: `arm64` on `darwin` (above), and the "run `go build`" text in `env.ts`; the rules for
+  `symbolIncludes` expressions in the extension's README.
+- Unit 7.1, in pls: the Go sources and `go-dev.yml`; the README's Go workflow and codecov badges, its paragraph about the Go
+  version and its "Notes".
+
 ## Known hazards
 
 - **CLI flags** must match Go's `flag` package: `-optimize=false`, `-lm=false`,
@@ -1094,8 +1214,17 @@ Things Marcus wants to come back to once the port is finished (after unit
   The runners' compilers change over time, and the `STRICT=1` jobs gate
   releases, so a new compiler warning on tag day blocks publishing. The fix is
   a commit and moving the tag to it, not a re-run.
-- **poryscript-pls CI**: its `cpp-dev.yml` passes `actionlint`, but has never run.
-  It can't pass before `cpp-rewrite` is pushed here. macOS is untested there too.
+- **poryscript-pls CI**: its `cpp-dev.yml` has never run on GitHub, and can't pass before `cpp-rewrite` is pushed
+  here. Unit 5.8 ran the Linux and Windows steps of `package` from the YAML locally (g++ 11 and MSYS2 g++ 14.2), built all four
+  Linux configurations in the Ubuntu 26.04 root filesystem and ran the session tests on them, and ran the `release`
+  step with a stand-in for `gh`. Not run at all: the macOS jobs (building the universal file, `lipo`, `otool`, Rosetta, and the
+  session tests against transcripts that so far have only been compared on Linux and Windows), passing the files between jobs, publishing with `gh`, and checking
+  out the submodule from GitHub.
+- **poryscript-pls release files**: the Linux one runs on Ubuntu 22.04 and prints its version on 18.04, 20.04 and 26.04 and
+  Alpine 3.10; the Windows one has run on Windows 11 only. Updating an installed macOS file is untested: the extension
+  writes over the old file, and macOS may refuse to run a signed file that was changed in place.
+- **The extension with the C++ server**: unit 5.8 ran the extension's own `getServer` in node with stand-ins for VS Code
+  and the download, and talked to the server it "downloaded" through `vscode-jsonrpc`, on Linux and Windows.
 - **The C++ language server in VS Code**: tried only with the fake client, never with the real extension (unit 6.1).
 - **Playground**: tried only in Chrome 159 on Windows and node 24, not in Firefox
   or Safari, and not built on Windows or macOS.
@@ -1158,3 +1287,6 @@ None.
 | 2026-12-26 | pls: at startup `onInitialized` handles queued messages between file reads (`Conn::handleRequests()`), so the editor stays responsive; all symbols are known later than in Go. Revisit in unit 6.1 if it feels slow with the real extension. |
 | 2026-12-26 | pls: a trimmed set of session tests (fake client, fixture project, four sessions with Go transcripts, about 105 KB) lives in `tests/session/`; the full set and the harness stay in scratch. |
 | 2026-12-26 | pls: a parser failure that is not a `ParseError` (such as a `textReplacements` pattern that does not compile) is published as an error diagnostic on line 1, where Go publishes nothing or crashes. Decided by Marcus. |
+| 2026-12-26 | pls 1.1.0 is published after poryscript 4.0.0, with the submodule on that tag, and after a trial in VS Code through the custom server path; the extension update (unit 6.1) comes last. Decided by Marcus. |
+| 2026-12-26 | pls's Go sources are removed after the 1.1.0 tag, not before, so the session transcripts can still be recorded again. Decided by Marcus. |
+| 2026-12-26 | Neither release workflow replaces a file of a published release. pls: the job fails and changes nothing. poryscript: a published release (made on GitHub's release page) only gains zips it lacks; a re-run fails at the upload. A repaired build is a new version. Decided by Marcus. |
