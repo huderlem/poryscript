@@ -649,6 +649,9 @@ static void checkScriptLabels(const std::map<int, std::shared_ptr<chunk>>& chunk
             }
         }
     }
+    if (labelStmts.empty()) {
+        return;
+    }
     std::sort(labelStmts.begin(), labelStmts.end(), [](const LabelStatement* a, const LabelStatement* b) {
         return std::tie(a->Token.LineNumber, a->Token.StartCharIndex) < std::tie(b->Token.LineNumber, b->Token.StartCharIndex);
     });
