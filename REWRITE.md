@@ -147,11 +147,11 @@ poryscript/  this repo, as a git submodule
 | 5.7 | Handlers: diagnostics, semantic tokens, code actions | done |
 | 5.8 | Release CI; same binary names and `-v`; ship as 1.1.0, with release notes that mention the four "Deliberate fixes of Go behaviour in pls" and the new rules for `symbolIncludes` expressions (see "Parsing (unit 5.3)") | done |
 
-### Phase 6 — VS Code extension (poryscript-language)
+### Phase 6 — VS Code extension (poryscript-language): no changes
 
 | Unit | Scope | Status |
 |---|---|---|
-| 6.1 | Update build-from-source message, debug build task, submodule pointer | todo |
+| 6.1 | No extension changes (decided): verified that the released extension 3.2.0 works with the C++ server; findings and manual trial checklist recorded | done |
 
 ### Phase 7 — Cleanup (poryscript)
 
@@ -472,7 +472,7 @@ as a whole, and a line of a script can have 65,535 bytes.
   gives no tokens, as an invalid one does in Go, and is logged to stderr, which Go doesn't do. Likeliest is an unescaped `{`, as in
   `^\s*(\w+)\s*{`, which has to become `\{`. `(?i)`, `(?m)`, `(?P<name>...)` and `[[:word:]]` are
   rejected too. libstdc++ accepts `\A`, `\z`, `\pL` and `\Q...\E` but reads them as
-  letters, so they match nothing useful. The 1.1.0 release notes and the extension's README
+  letters, so they match nothing useful. The 1.1.0 release notes
   must say this. `\s` also matches `\v`, and `.` doesn't match a lone `\r`. With libc++, `^` matches
   again after each match, so a line of repeated `def_special` gives more than one token.
   The other differences in "Regexes in `textReplacements`" below apply too, among them
@@ -564,8 +564,10 @@ Go handles each message in a goroutine of its own.
 
   Decided by Marcus (2026-12-26): `onInitialized` calls `handleRequests` before each file, which gives the C++ rows.
   The cost is that all symbols are known later, after 17 s instead of 5 s for 1,000 files;
-  until then completion and go to definition lack those of the files not read yet. Look at it again only if it
-  feels slow with the real extension in unit 6.1.
+  until then completion and go to definition lack those of the files not read yet. Unit 6.1 measured far less of a
+  difference with the extension's real client library, because only `poryscript/readfs` takes time there, while `startup.py`
+  delays every answer by 5 ms; see "Startup, measured" in "VS Code extension (unit 6.1)". Look at it again only if it
+  feels slow in VS Code.
 - **A client that never answers a call** stops the server from handling anything else, until the
   input ends. Go loses one goroutine, or more if it holds a mutex. The extension always answers: vscode-jsonrpc
   replies with an error when a handler throws, rejects or doesn't exist, and none of the
@@ -760,16 +762,15 @@ They are bare executables with the same names as before, not zips, and unsigned 
 - **On an arm64 VS Code it doesn't work at all**, on any system. `activate()` first evaluates
   `path.join('poryscript-pls', getPlsDebugBinaryName())`, and that function returns `undefined` on arm64, so it always throws a
   `TypeError`, whether or not `languageServerPoryscript.poryscript-pls.path` is set. `getServer`, with its "We don't ship
-  binaries for your platform yet" message, is never reached. The universal macOS file is only useful there once unit 6.1 lets
-  both `getPlsDebugBinaryName` and `getPlsBinaryName` accept `arm64` on `darwin`.
-  There is no arm64 file for Linux or Windows, as before.
+  binaries for your platform yet" message, is never reached. The extension is not changed (decided), so on
+  a Mac the server still needs an x86_64 VS Code, although its file is universal from 1.1.0 on. There is no arm64 file for Linux or Windows, as before.
 
 ### Cutting a pls release
 
 Move this section to pls's README or a maintainer document in unit 7.1.
 
-- **Publishing is the rollout.** Every user of the present extension is offered the new version at the next start,
-  without an update of the extension.
+- **Publishing is the rollout.** Every user of the extension is offered the new version at the next start. The extension
+  itself gets no update for this rewrite.
 - **Never push a throwaway tag**, not even to test the workflow. A tag equal to the version that `-v` prints publishes a
   release, which is offered to every user; any other tag fails in `package`. Push a branch the workflow runs on and use the files attached to the run instead.
 - **Don't publish the release on GitHub's release page.** It would have no files, so the extension
@@ -782,20 +783,18 @@ Move this section to pls's README or a maintainer document in unit 7.1.
 
 1. Push poryscript's `cpp-rewrite`. Until then nobody, CI included, can check out the submodule. Then push pls's
    `cpp-rewrite`, and check that every job passes, the macOS ones above all.
-2. Download the files from the run's page and try them in VS Code, by setting
-   `languageServerPoryscript.poryscript-pls.path` (the trial that unit 6.1 also needs). On Linux and macOS run `chmod +x`
-   on them first, and on macOS `xattr -d com.apple.quarantine`. On a Mac this takes an x86_64 VS Code
-   until unit 6.1 is done.
-3. Release poryscript 4.0.0 ("Cutting a release" above).
-4. In pls, move the submodule to the commit of poryscript's `4.0.0` tag and commit that. It has to be a commit that
+2. Release poryscript 4.0.0 ("Cutting a release" above).
+3. In pls, move the submodule to the commit of poryscript's `4.0.0` tag, commit that, push it, and check the jobs again. It has to be a commit that
    stays reachable: after a squash merge and the deletion of `cpp-rewrite`, one from the branch would not be.
+4. Download the files from that run's page and try them in VS Code, by setting
+   `languageServerPoryscript.poryscript-pls.path`: go through the checklist in "VS Code extension (unit 6.1)". On Linux and macOS run `chmod +x`
+   on them first, and on macOS `xattr -d com.apple.quarantine`. On a Mac this takes an x86_64 VS Code.
 5. Merge to `master`, remove the `cpp-rewrite` line from the triggers in `cpp-dev.yml`, and wait for CI to pass on `master`.
 6. Check that `./poryscript-pls -v` prints the new version, then tag that commit without a `v`:
    `git tag 1.1.0 && git push origin 1.1.0`.
 7. Wait for the whole run. If a job before `release` fails, nothing has been published.
 8. Add the release notes below on GitHub, leave the title as `1.1.0`, and check that the release is marked "Latest".
-9. Start VS Code with the released extension, accept the download, and open a `.pory` file.
-10. Release the extension update of unit 6.1. It comes last, because its arm64 support needs the universal file.
+9. Start VS Code without the custom path, accept the download, and open a `.pory` file ("With the published 1.1.0" in the checklist).
 
 **If a release is bad**, publish a fixed one as 1.1.1 or later. Never rebuild 1.1.0: the extension compares only the
 version, so those who have the bad 1.1.0 would not be offered the new one. Deleting the release is the last resort. The
@@ -811,10 +810,11 @@ pls has no CHANGELOG, so they only go on GitHub's release page.
 >
 > **Requirements**
 > - Windows 10 or later (64-bit), macOS 11 or later, or any 64-bit x86 Linux.
-> - The macOS version now runs on both Apple silicon and Intel. If the extension fails to start on an Intel Mac,
->   delete `~/.local/bin/poryscript-pls-mac` and restart VS Code.
-> - VS Code for Apple silicon also needs the coming update of the extension. Until then, only the Intel (x86_64) version of VS Code
->   gets the server on a Mac.
+> - The macOS version now runs on both Apple silicon and Intel. If the extension doesn't start after
+>   this update, on any Mac, delete `~/.local/bin/poryscript-pls-mac`, restart VS Code and accept the download. (If you have set
+>   `XDG_BIN_HOME` or `XDG_DATA_HOME`, the file is in `$XDG_BIN_HOME` or `$XDG_DATA_HOME/../bin` instead.)
+> - The extension does not support the arm64 version of VS Code, on any system. On an Apple silicon Mac, use the Intel (x86_64) version of
+>   VS Code.
 >
 > **Fixed**
 > - Converting strings with a code action no longer fails when another extension reports a problem with a numeric code at the cursor.
@@ -831,7 +831,7 @@ pls has no CHANGELOG, so they only go on GitHub's release page.
 > - They now use the ECMAScript syntax of C++'s `std::regex` instead of Go's RE2. For example, a literal `{` must be
 >   written `\{` (`\\{` in `settings.json`), and `(?i)` and `(?P<name>...)` are not supported.
 > - An expression that is not valid finds nothing, and is reported in the "Language Server Poryscript" output panel.
-> - `\A`, `\z`, `\pL` and `\Q...\E` are not supported either, but on Windows and Linux they are **not** reported: the expression just finds
+> - `\A`, `\z`, `\pL` and `\Q...\E` are not supported either, but on Windows and Linux they may **not** be reported: the expression just finds
 >   nothing. Use `^` for `\A` and `$` for `\z`, list the letters you need instead of `\pL` (`[A-Za-z]`), and put a `\` before each
 >   special character instead of using `\Q...\E`.
 > - Repetition inside repetition, as in `((\w+\s?)+)`, can be very slow, and the server does nothing else in the meantime.
@@ -845,10 +845,110 @@ pls has no CHANGELOG, so they only go on GitHub's release page.
 
 ### Left for later units
 
-- Unit 6.1: `arm64` on `darwin` (above), and the "run `go build`" text in `env.ts`; the rules for
-  `symbolIncludes` expressions in the extension's README.
 - Unit 7.1, in pls: the Go sources and `go-dev.yml`; the README's Go workflow and codecov badges, its paragraph about the Go
-  version and its "Notes".
+  version and its "Notes". Its "Testing with the Poryscript VS Code Extension" tells people to edit paths into `extension.ts`;
+  setting `languageServerPoryscript.poryscript-pls.path` is enough.
+- **The `symbolIncludes` expression rules are only in the 1.1.0 release notes** (decided 2026-12-26: not added to pls's README).
+
+## VS Code extension (unit 6.1)
+
+**The extension is not changed for this rewrite** (decided by Marcus): the released 3.2.0 downloads the server while it runs, so it needs no new version.
+Its repository is `/mnt/d/Documents/JavaScript Projects/poryscript-language` and belongs to another maintainer.
+
+**Checked** with the unmodified code of 3.2.0, compiled and run in node with its own vscode-languageclient 7.0.0 and a stand-in for `vscode`, on Linux and
+Windows: first install, the update from 1.0.14, Skip and the custom path. Completion, go to definition, signature help, semantic tokens, diagnostics and code actions
+agree with the Go server's on the project in `tests/session/project`, apart from the order of the completion list and the case of a drive letter. It also works on Windows with a space or a
+non-ASCII character in the project's path. VS Code itself was not used.
+
+**How 3.2.0 gets and starts the server.** If `languageServerPoryscript.poryscript-pls.path` is set, it starts that file and never asks GitHub. Otherwise see "What the
+extension relies on" in "Release builds of pls (unit 5.8)". A new version is written over the installed file, in `~/.local/bin` on Linux and macOS
+(or `$XDG_BIN_HOME`, or `$XDG_DATA_HOME/../bin`) and `%LocalAppData%\poryscript-pls` on Windows.
+
+| VS Code | Downloads | Custom path |
+|---|---|---|
+| Linux, x64 or ia32 | `poryscript-pls-linux` | works |
+| macOS, x64 | `poryscript-pls-mac` | works |
+| Windows, x64 or ia32 | `poryscript-pls-windows.exe` | works |
+| any system, arm64 | nothing: `activate()` throws a `TypeError` | the same `TypeError` |
+
+The platforms and architectures other than Linux x64 and Windows x64 were faked, and Windows ia32 is only read from the code.
+
+- **Settings**: the names and types in the extension's `package.json` are the ones `src/config.cpp` reads. The server's own `symbolIncludes` default is
+  empty, as in Go, and is only used for a client that can't be asked for settings.
+- **Log**: the server's stderr goes to the output channel "Language Server Poryscript", so a rejected `symbolIncludes` expression shows up there.
+  `workspace/didChangeWorkspaceFolders`, which the client sends at every start, logs one harmless "unsupported request method" line, as in Go.
+- **`shutdown` fails**, as in Go, so `client.stop()` is rejected. The server ends when its input is closed.
+- The harness is in `/tmp/claude-1000/s/039245652374/scratchpad/u61/h`, which a reboot can clear.
+
+### Known extension issues, not changed (decided)
+
+- **An arm64 VS Code can't use the extension at all**, on any system, even with the custom path (`TypeError`, above). The universal macOS file doesn't help there.
+- **An update overwrites the installed file in place, and a file that can't run is never repaired.** The extension runs the installed file with `-v` before it
+  offers a download, so if that fails, every start fails until the user deletes the file. This hits a download that breaks off midway (reproduced on
+  Linux), an Intel Mac with 1.0.14, and any Mac that refuses a signed file changed in place (known from Apple's documentation, not tried). If
+  another window runs the server, the update fails and the old file stays (`ETXTBSY` on Linux, `EBUSY` on Windows).
+- **The path of the installed server isn't quoted** in `exec(dest + ' -v')`, so a space in it, such as in a Windows user name, breaks every start after the
+  first. Reproduced on Linux; not tried on Windows. The custom path avoids it.
+- When GitHub can't be reached, or lists no 1.x release, the extension doesn't start, even with a server installed. The custom path avoids it.
+- The message for platforms without a file still says to run `go build`. No architecture that VS Code supports reaches it, because of the `TypeError`.
+- The extension's `poryscript-pls` submodule still points at the Go server, 02c8f7c, so debug builds from it keep building the Go server of that commit.
+
+### Startup, measured
+
+With the same setup; the stand-in for `vscode` reads files directly from
+disk. Seconds after the client is ready; a completion is requested at once and then every 100 ms. Repeated runs differed by up to
+0.3 s for 1,000 files on Windows, and by up to 0.1 s otherwise.
+"Large headers" has 3 scripts and 1.3 MB of constants.
+
+| Project | Server | First completion | Completion wait, median | Last file read | Last diagnostics |
+|---|---|---|---|---|---|
+| 3 files, Linux | Go / C++ | 0.01 / 0.01 | 0.00 / 0.00 | 0.01 / 0.01 | 0.01 / 0.01 |
+| A real one, 50 files, Linux | Go / C++ | 0.03 / 0.21 | 0.01 / 0.01 | 0.32 / 0.49 | 0.46 / 0.49 |
+| 300 files, Linux | Go / C++ | 0.01 / 0.02 | 0.00 / 0.00 | 0.19 / 0.21 | 0.20 / 0.22 |
+| 1,000 files, Linux | Go / C++ | 0.01 / 0.04 | 0.01 / 0.01 | 0.62 / 0.63 | 0.63 / 0.63 |
+| 300 files, Windows | Go / C++ | 0.01 / 0.04 | 0.00 / 0.00 | 0.41 / 0.45 | 0.41 / 0.45 |
+| 1,000 files, Windows | Go / C++ | 0.01 / 0.09 | 0.01 / 0.01 | 1.24 / 1.39 | 1.24 / 1.39 |
+| Large headers, Windows (one run) | Go / C++ | 0.13 / 0.16 | 0.04 / 0.06 | 0.09 / 0.31 | 0.02 / 0.31 |
+
+- **The client library takes 0.2 to 0.3 ms to answer a `poryscript/readfs`** (median), and the other requests need no waiting. What VS Code's own
+  `workspace.openTextDocument` adds is **not measured**. With 5 ms added to it, the last of 1,000 files is read after 6.2 s in C++ and 5.8 s in Go,
+  not the 16.9 s and 5.4 s of `startup.py`. The longest completion wait was then 0.09 s in C++ and 0.05 s in Go (`startup.py`: 0.11 s and 0.12 s).
+- **"First completion" measures responsiveness, not completeness.** It has only the items known so far: 44 in the generated projects,
+  against 2,131 (300 files) and 7,031 (1,000 files) at the end.
+- **The 0.21 s of the real project is the wait for the list of files.** The server asks for it with `poryscript/getPoryscriptFiles`, and handles nothing else until
+  the answer comes, which took the stand-in 0.2 s for that directory tree. The open file's `didOpen` and the first completion wait in the queue; Go handles
+  them meanwhile. The first `handleRequests` comes only after the answer. The headers are not the cause: without any `symbolIncludes` it is still
+  0.20 s. In VS Code the answer takes as long as `workspace.findFiles`, which is not measured. In a scratch copy, a
+  `connection->handleRequests()` before that call brought the first completion to 0.02 s; what arrives during the call still waits (0.12 s at most).
+- All of this holds for the client library only, until step 2 of the checklist has been done in VS Code.
+
+### Checklist for the trial in VS Code
+
+All with the released extension 3.2.0.
+
+**Before publishing 1.1.0**, on Windows with a real project and the custom path:
+
+1. Take the file from pls's CI run, or build pls in a copy of its directory ("Language server build"), and set `languageServerPoryscript.poryscript-pls.path` to it.
+   Reload. No download is offered, and `poryscript-pls` runs from that path (Task Manager, "Command line").
+2. Open the largest project available and a `.pory` file at once. Completion, colors and errors should appear without a noticeable wait. Set
+   `languageServerPoryscript.trace.server` to `messages`: the output channel "Language Server Poryscript" then shows `Sending response 'poryscript/readfs - (n)'.
+   Processing request took N ms`, the figure that is missing above, and the same for `poryscript/getPoryscriptFiles`, for which the first completion waits.
+3. Try completion, Ctrl+click on a script and on a flag, the hint after `applymovement(`, and the light bulb on a string. Type an error and
+   remove it again: the diagnostics must follow while typing.
+4. Put `{"pattern": "(", "replacement": "", "regex": true}` into `textReplacements` of a *copy* of the font config. Point `fontConfigFilepath` at the
+   copy, and edit a script with a string. The error must be in the Problems panel at line 1; note whether a squiggle shows too, because its range is empty.
+5. Add a `symbolIncludes` entry with the expression `^\\s*(\\w+)\\s*{`. The output channel must say `Failed to compile the symbolIncludes expression`.
+6. Repeat step 3 in a project whose path has a space, and in one whose path has a non-ASCII character. (Both work with the stand-in on Windows.)
+7. Close the window. No `poryscript-pls` process may be left after a few seconds. The server rejects `shutdown`, as Go's does, so it only ends when its input is closed.
+
+**With the published 1.1.0:**
+
+8. Remove the custom path and start with 1.0.14 installed. Accept the download; it must not be offered at the next start. Repeat step 3 briefly.
+9. **The riskiest trial**: in an x86_64 VS Code on an Apple silicon Mac, take the update from 1.0.14 to 1.1.0, then restart
+   VS Code. The extension writes over the installed file. If macOS refuses the result, `poryscript-pls-mac -v` fails at every start, before any offer, until the
+   user deletes the file. **Imitate it before publishing**, in a terminal: run the installed 1.0.14 with `-v`, then
+   `cat NEW > ~/.local/bin/poryscript-pls-mac` (not `cp` or `mv`), and run it with `-v` again. If it is killed, every such user needs the advice in the release notes about
+   deleting the file.
 
 ## Known hazards
 
@@ -1222,10 +1322,11 @@ Things Marcus wants to come back to once the port is finished (after unit
   out the submodule from GitHub.
 - **poryscript-pls release files**: the Linux one runs on Ubuntu 22.04 and prints its version on 18.04, 20.04 and 26.04 and
   Alpine 3.10; the Windows one has run on Windows 11 only. Updating an installed macOS file is untested: the extension
-  writes over the old file, and macOS may refuse to run a signed file that was changed in place.
+  writes over the old file, and macOS may refuse to run a signed file that was changed in place. See "The riskiest trial" in "VS Code extension (unit 6.1)".
 - **The extension with the C++ server**: unit 5.8 ran the extension's own `getServer` in node with stand-ins for VS Code
   and the download, and talked to the server it "downloaded" through `vscode-jsonrpc`, on Linux and Windows.
-- **The C++ language server in VS Code**: tried only with the fake client, never with the real extension (unit 6.1).
+- **The C++ language server in VS Code**: never tried. Unit 6.1 ran `activate()` of the unmodified extension 3.2.0 and its real client library in node, with
+  a stand-in for `vscode`, on Linux and Windows, and with faked platforms for macOS and arm64. The checklist in "VS Code extension (unit 6.1)" is still to be done.
 - **Playground**: tried only in Chrome 159 on Windows and node 24, not in Firefox
   or Safari, and not built on Windows or macOS.
 - **Release binaries**: the Linux one has run on Ubuntu 18.04, 20.04, 22.04 and
@@ -1290,3 +1391,6 @@ None.
 | 2026-12-26 | pls 1.1.0 is published after poryscript 4.0.0, with the submodule on that tag, and after a trial in VS Code through the custom server path; the extension update (unit 6.1) comes last. Decided by Marcus. |
 | 2026-12-26 | pls's Go sources are removed after the 1.1.0 tag, not before, so the session transcripts can still be recorded again. Decided by Marcus. |
 | 2026-12-26 | Neither release workflow replaces a file of a published release. pls: the job fails and changes nothing. poryscript: a published release (made on GitHub's release page) only gains zips it lacks; a re-run fails at the upload. A repaired build is a new version. Decided by Marcus. |
+| 2026-12-26 | The VS Code extension gets no changes for this rewrite; the released 3.2.0 downloads the C++ server as it is. This replaces "the extension update (unit 6.1) comes last" in the entry above: there is no extension release step. Its known issues (arm64 VS Code, in-place overwrite on update) stay as they are. Decided by Marcus. |
+| 2026-12-26 | pls: `onInitialized` gets one more `handleRequests()` call, before the `poryscript/getPoryscriptFiles` request, so a first `didOpen` and completion don't wait for the file list. Decided by Marcus. |
+| 2026-12-26 | The `symbolIncludes` expression rules are not added to the pls README; the 1.1.0 release notes carry them. The setting is not new (in pls since 2022, documented by example in the extension's README), and no document ever said which regex syntax it uses. Decided by Marcus. |
