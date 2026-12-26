@@ -123,7 +123,7 @@ The Go packages stay where they are until unit 7.1.
 
 | Unit | Scope | Status |
 |---|---|---|
-| 4.1 | Emscripten build exposing one `compile()` function; DOM code moves to JS; remove Go files | todo |
+| 4.1 | Emscripten build exposing one `compile()` function; DOM code moves to JS; remove Go files | done |
 
 ### Phase 5 — Language server (poryscript-pls)
 
@@ -213,6 +213,92 @@ All of this belongs to unit 7.1, which therefore comes before the tag.
 - CHANGELOG: no entries yet for the C++ rewrite (building from source needs a C++
   compiler, not Go), the change of regex dialect, a bad `textReplacements` regex
   now being an error, dropping Windows 7 and 8, and the universal macOS binary.
+
+## Playground build (unit 4.1)
+
+In `~/poryscript-playground`, `make` compiles `main.cpp` and this repo's sources
+(`PORYSCRIPT ?= ../poryscript`, without `src/main.cpp` and `src/refactor.cpp`)
+into `poryscript.js` and `poryscript.wasm`. `main.cpp` exports one function,
+`compile(inputScript, optimize, switches)`, which returns `{output, error}`.
+`index.html` holds the DOM code. The only source file changed here is
+`src/emitter.cpp`, for speed (see "Compile time" below).
+
+- **Publish after 4.0.0.** The README's steps build from this repo's C++
+  sources, which outsiders can't get until the release, and the page says 4.0.0.
+- **Emscripten**: 7.0.5, from emsdk.
+- **Browsers**: Chrome 95, Firefox 100 or Safari 15.2 at least (Emscripten's
+  feature table), because of the legacy form of wasm exception handling, which is
+  Emscripten's default. Browsers from 2021 or earlier that ran the Go page may
+  not run this one. The standard form needs Chrome 137, Firefox 131 or Safari 18.4.
+- **The Go playground was never built from `main.go` alone.** `main.wasm`
+  contains a copy of `font_config.json`, and a stash in the Windows checkout of
+  this repo shows how: `LoadFontConfig` was edited locally to read it from a
+  string. Without it, `format()` knows no widths and never breaks a line.
+  `main.cpp` therefore holds the same copy (`getFontConfig`), put straight into
+  `parser.fonts`. The font config path stays empty, as in Go, so the config's
+  `textReplacements` are not applied, and `std::regex` never runs. The copy has
+  to be updated by hand when `font_config.json` changes.
+- **Flags**: `-Os` (500 KB against 606 KB for `-O2` and 386 KB for `-Oz`, before
+  the font config was added; nesting depth is about the same).
+  `-fwasm-exceptions`, because `-fexceptions` calls through JavaScript, which
+  makes the file larger and allows only about 250 nested `if`s.
+  `-sFILESYSTEM=0`, because nothing reads files (31 KB of JavaScript instead of 78 KB).
+- **Size**: `poryscript.wasm` 518 KB (185 KB gzipped) and `poryscript.js` 30 KB;
+  the Go `main.wasm` was 4,561 KB (1,233 KB gzipped). Building with another
+  `PORYSCRIPT=` path changes the bytes: an `assert` in `json11.cpp` stores its
+  file name, whose length moves the data after it. That is harmless.
+- **Memory**: steady at 25 MB over 90,000 compiles (measured in review).
+- **Compile time**: `checkScriptLabels`, added in unit 2.3, went through every
+  top-level statement for every script, so 20,000 small scripts took 9.2 s
+  against 0.5 s in Go. It now returns early for a script without labels. In
+  node 24, before and after:
+
+  | Scripts | Before | After | After, a label in each |
+  |---|---|---|---|
+  | 5,000 | 0.59 s | 0.04 s | 0.61 s |
+  | 20,000 | 9.2 s | 0.16 s | 10.5 s |
+  | 40,000 | 36 s | 0.31 s | 38 s |
+- **Stack**: a wasm program has two stacks. `-sSTACK_SIZE=8MB` sets one; the
+  browser fixes the other, at about 1 MB in Chrome and node, and that one runs
+  out first (from `STACK_SIZE=2MB` up, a larger value changes nothing). So 8 MB native
+  depth can't be reached. `-Wl,--stack-first` is needed: with `-Os`, overflowing
+  the first stack otherwise overwrites data silently.
+
+  All figures are about right only: they vary with the calling stack and with
+  how far the JIT has got. The review measured 9,218 `&&` and 2,578 `||` terms in
+  node, and in Chrome 1,500 nested `if`s passing and 1,800 failing.
+
+  | Deepest that compiles, about | Playground (node 24) | Go playground (node 24) | Native, 8 MB | Native, 1 MB |
+  |---|---|---|---|---|
+  | nested `if` | 1,500 to 2,100 | 4,100 | 4,800 | 590 |
+  | nested parentheses | 5,950 | 15,200 | 18,600 | 2,300 |
+  | `&&` terms | 10,900 | over 16,000 | over 25,000 | 4,400 |
+  | <code>&#124;&#124;</code> terms | 2,900 | 8,900 | 9,200 | 1,130 |
+  | `A && B` groups joined by <code>&#124;&#124;</code> | 1,900 | 8,900 | 6,000 | 745 |
+
+  Chrome 159 gave about 1,875 `if`s, 5,900 parentheses and 2,870 `||` terms here. A
+  `format()` text of 5,000,000 characters compiles.
+- **After an overflow** the page shows
+  `Error: the compiler crashed (RangeError: Maximum call stack size exceeded)` and
+  loads a fresh module (19 ms in Chrome). Without that, the old one kept working
+  through 8 overflows, and from the 9th failed on every script.
+- **Checks**: `u41/run.sh` in the session's scratch directory
+  (`/tmp/claude-1000/s/039245652374/scratchpad/u41`), which a reboot can clear.
+  It compared 89,487 inputs in 538,882 runs. wasm equals the same `main.cpp`
+  built with g++ (but see the byte order mark under "Known hazards"), and every
+  difference from Go is a bug fixed in unit 2.3 or a listed divergence. The Go
+  side had the font config edit; on 67,374 of the runs it gave the same results
+  as the shipped `main.wasm`.
+- **The Go files are gone**: `main.go`, `go.mod`, `go.sum` and `wasm_exec.js`
+  were removed in the unit's commit, after a commit ("Update 3.6.1") that
+  recorded Marcus's long-uncommitted state of them. `main.wasm` and
+  `main.wasm.bk` were never tracked and were deleted; the harness's copy of
+  the shipped `main.wasm` lives only in the scratch snapshot, and the live
+  site still serves it until the new page is published.
+- **`.gitignore`** covers both build outputs, `*.wasm` and `poryscript.js`.
+- **Errors are written with `textContent`.** The Go page used `innerHTML`, so
+  a crafted `?code=` or `?switches=` link could run JavaScript in the page
+  after a click on Compile (confirmed in Chrome on the old page).
 
 ## Known hazards
 
@@ -324,6 +410,11 @@ All of this belongs to unit 7.1, which therefore comes before the tag.
   alternating `A && B || A && B ...` groups; with 8 MB at about 4,800, 18,600,
   over 25,000, 9,200 and about 6,000 (g++ 11, `-O2`). Not measured on native
   Windows.
+- **Playground differences from Go** (unit 4.1): invalid UTF-8 (typing U+FFFD is
+  enough) shows an error, where Go panicked and the page stayed dead until a
+  reload; a byte order mark at the start of an output of 16 bytes or less is
+  kept, where Go dropped it; a lone UTF-16 surrogate in the switches field is
+  shown as three U+FFFD, not one.
 - **A `Parser` is single-use after an error.** `breakStack` and
   `continueStack` are never reset, in Go or in C++. In Go the abandoned loop
   node stays alive; in C++ it has been freed, so calling `ParseProgram()` again
@@ -510,6 +601,8 @@ Things Marcus wants to come back to once the port is finished (after unit
 - **Other performance work and remaining bugs**: the surviving-mutant test
   gaps noted in units 1.8 and 1.9, and anything on the bug lists that unit 2.3
   leaves open.
+- **`checkScriptLabels` is still linear in the top-level statements for each
+  script that has labels**, so a file of many such scripts takes quadratic time.
 - **The six "Go refactor bugs"** in the string-style conversion (unit 3.1),
   listed in their own subsection above. Two of them lose or corrupt text. They
   affect only the language server's convert-string code actions.
@@ -534,6 +627,8 @@ Things Marcus wants to come back to once the port is finished (after unit
   The runners' compilers change over time, and the `STRICT=1` jobs gate
   releases, so a new compiler warning on tag day blocks publishing. The fix is
   a commit and moving the tag to it, not a re-run.
+- **Playground**: tried only in Chrome 159 on Windows and node 24, not in Firefox
+  or Safari, and not built on Windows or macOS.
 - **Release binaries**: the Linux one has run on Ubuntu 18.04, 20.04, 22.04 and
   26.04 and Alpine 3.10, all on a 5.15 kernel. The Windows one has run on
   Windows 11 only.
@@ -580,3 +675,6 @@ None.
 | 2026-12-25 | The Windows release needs Windows 10 or later, because it uses the C runtime that is part of Windows 10. The Go one ran on Windows 7. |
 | 2026-12-25 | The six Go `refactor` bugs found in unit 3.1 are not fixed during the rewrite; they are listed under "After the rewrite". |
 | 2026-12-25 | The playground (phase 4) is worked on in `~/poryscript-playground`. |
+| 2026-12-26 | The playground embeds a copy of `font_config.json` in its `main.cpp`, as the shipped Go `main.wasm` did; it is updated by hand. |
+| 2026-12-26 | The playground writes error text with `textContent`, closing a script-injection hole the Go page had. |
+| 2026-12-26 | The playground's build outputs (`poryscript.js`, `poryscript.wasm`) are not committed. The Go files were deleted after committing their last state. |
