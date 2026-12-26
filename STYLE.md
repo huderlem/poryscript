@@ -69,6 +69,7 @@ this->returnID = newChunk->id;
 - Initialise every scalar, both struct fields (`int LineNumber = 0;`) and locals, because Go zero-initialises and C++ doesn't.
 - Every Go type becomes a `struct` with no `public:`/`private:` sections. Go's capitalisation already marks what is internal, and Go tests reach unexported fields.
 - Go string types become an alias plus constants: `using Type = std::string;` and, in the header, `static const Type SCRIPT = "SCRIPT";`. Unexported string constants are `static const std::string` in the `.cpp`, and integer constants are `constexpr int`. `iota` enums become an unscoped `enum breakType { breakNewline, breakScroll, breakPage };`. An enum that Go code converts from an unchecked `int` (pls does, for `StringStyle`) gets a fixed type, `enum StringStyle : int`, because converting an out-of-range value is undefined behavior without one.
+- A method of a Go type that becomes an enum is a function that takes the value, and is `static` if only its file calls it: `k.getDetail()` is `getDetail(k)`.
 - Never use `inline` for a non-`constexpr` constant in a header. MSYS2's clang++ initialises `inline` variables out of order across files, which left the `keywords` table in `token.cpp` full of empty strings. With `static const`, each file has its own copies, initialised before any table below the `#include`. The order between files is still undefined, so a namespace-scope initialiser must never call a function from another `.cpp` that reads a table or string constant (`GetIdentType`, `IsStringLikeToken`).
 - Go composite literals:
   - Built straight into a field or a fresh local: assign the fields in place, one per line, in Go's order.
@@ -206,7 +207,7 @@ A test-only assertion, `_, ok := stmt.(*ast.TextStatement)`, becomes `dynamic_ca
   - Never use `std::get<N>`.
 - Go named results become locals, declared and initialised at the top and returned explicitly. If Go never assigns to them (`literalSourcePosition`), leave them out.
 - Go closures become lambdas capturing `[&]`; none of them outlive their scope. A `func(...)` parameter or type is a `std::function`, behind a `using` alias if Go names the type (`poryswitchListValueParser`).
-- Package-level `var` tables are `static const` in the `.cpp`. Never construct a `std::regex` at namespace scope: a throw there calls `std::terminate` before `main`.
+- Package-level `var` tables are `static const` in the `.cpp`. One that another file reads (`KeywordCommands`) is `extern const` in the header instead. Never construct a `std::regex` at namespace scope: a throw there calls `std::terminate` before `main`.
 
 ```go
 remainingChunks, _, prevElifEntryID = splitBooleanExpressionChunks(stmt.ElifConsequences[i].Expression, chunkCounter, elifChunks[i].id, elseChunk.id, remainingChunks, -1)
@@ -259,7 +260,7 @@ if (std::optional<ParseError> err = expectPeek(IDENT)) {
 }
 ```
 
-At the two call sites that return `err` itself, write `throw *err;`. Never catch an exception except in `main`, pls's handlers and tests, and the one `catch (const std::regex_error& e)` in `compileReplacements`, which rethrows it as a `std::runtime_error`. No other exception types, except what `at()`, `stringSlice` and `std::string(n, ' ')` throw where Go panics (see "Containers and strings").
+At the two call sites that return `err` itself, write `throw *err;`. Never catch an exception except in `main`, pls's handlers and tests, and the two `catch (const std::regex_error& e)` around compiling a regex: `compileReplacements` rethrows it as a `std::runtime_error`, and `ParseMiscTokens` in pls returns no tokens, as Go does. No other exception types, except what `at()`, `stringSlice` and `std::string(n, ' ')` throw where Go panics (see "Containers and strings").
 
 ## Go standard library
 
@@ -268,7 +269,7 @@ At the two call sites that return `err` itself, write `throw *err;`. Never catch
 | Go | C++ |
 |---|---|
 | `fmt.Sprintf`, `fmt.Errorf` | `fmtSprintf(format, ...)`, a printf-style function marked `__attribute__((format(printf, 1, 2)))`. Copy Go's format string verbatim, so user-visible messages can be grepped in both codebases. Pass strings as `.c_str()`; `-Werror=format` rejects a `std::string`. Go's `%v` on an int is `%d`. For `%s` on a slice, or `%q`, build the text Go would print. The only `%q`, in `chunk.renderStatements`, is written `\"%s\"` without escaping, because its argument is a token literal and the parser never produces a statement that reaches it. A `.c_str()` argument is cut off at its first NUL byte, which Go would print. |
-| `strings.Split`, `SplitN`, `Join`, `Index`, `ReplaceAll`, `HasSuffix`, `ContainsAny`, `TrimLeft`, `TrimRight`, `TrimRightFunc` | `stringsSplit` and so on. `stringsIndex` returns -1 on a miss, like Go. |
+| `strings.Split`, `SplitN`, `Join`, `Index`, `ReplaceAll`, `HasSuffix`, `ContainsAny`, `TrimLeft`, `TrimRight`, `TrimRightFunc`, `TrimSpace` | `stringsSplit` and so on. `stringsIndex` returns -1 on a miss, like Go. |
 | `strings.Repeat(" ", n)`, `sort.Ints` | `std::string(n, ' ')`, `std::sort`. For a negative `n`, Go panics and `std::string` throws a `std::length_error`. |
 | `utf8.DecodeRuneInString`, `RuneCountInString`, `RuneError`, `sb.WriteRune`, `string(r)` | `utf8DecodeRuneInString(s, offset)` returning `std::tuple<char32_t, int>`, `utf8RuneCountInString`, `utf8RuneError`, `utf8AppendRune(sb, r)`, `stringFromRune(r)` |
 | `unicode.IsLetter`, `IsDigit`, `IsSpace` | `unicodeIsLetter` and so on, backed by `src/unicode_tables.cpp` (not `<cctype>`; the lexer tests use `giveitém_std`). That file is generated by `go run tools/gen_unicode_tables.go`, run from the repo root with Go 1.19, the version that built 3.6.1, whose tables are Unicode 13.0.0. The generator refuses any other Unicode version and leaves the file as it was. The file states the version and is never hand-edited. |
@@ -278,6 +279,7 @@ At the two call sites that return `err` itself, write `throw *err;`. Never catch
 | `ioutil.ReadFile`, `ioutil.ReadAll`, `os.Create` | goutil's `ioutilReadFile(filename)` and `ioutilReadAll(f, name)`, and `std::fopen(filepath.c_str(), "w+b")`, which opens a file with the same flags as Go. Not `std::ifstream`/`std::ofstream`: they don't promise to set `errno`, and `bytes << file.rdbuf()` reads a directory as an empty file without reporting an error. Always open in binary mode. On `_WIN32`, `main` sets stdin, stdout and stderr to binary. |
 | `err.Error()` of an `*os.PathError` | `osPathError(op, path)`, called before anything else can change `errno`. The text matches Go's on Linux for every error poryscript is likely to meet, but it comes from the C library, so a few differ (`ESTALE` is `stale NFS file handle` in Go and `stale file handle` in glibc). On Windows, most differ. |
 | `flag` | goutil's `flagFlagSet`, declared as a local named `flag`, so that `flag.Bool("h", false, "...")` reads as in Go. The pointers it returns are `std::shared_ptr`. `flag.Var` with a `Set` method becomes `Func` with a lambda that calls it; the `String` method is dropped, because Go only uses it for the default value. `Parse` and `Usage` return text instead of printing it, and `parseOptions` prints it and exits, so that both can be tested. |
+| `scanner := bufio.NewScanner(strings.NewReader(content))`, then `for scanner.Scan() {` with `scanner.Text()` | `for (const std::string& text : bufioScanLines(content)) {`, with `text`. It keeps Go's limit of 65,535 bytes for a line, after which Go stops reading. |
 | `fmt.Print`, `log.Printf` | `std::cout << output`, `std::cerr << fmtSprintf(...)` |
 
 ## Tests
@@ -313,6 +315,13 @@ The language server lives in its own repo, with this one as a submodule at `pory
 - A Go `/** */` comment that contains `/*` is written with `//`, because `-Wcomment` is an error under `STRICT=1`.
 - Poryscript headers are included by their plain name (`"lexer.h"`), in the same group as pls's own.
 - `tests/poryscript_test.cpp` has no Go counterpart, and is in `namespace poryscript`. It checks that the submodule is built and linked correctly. Poryscript's own tests are not run in pls.
+
+### Regexes in pls
+
+- A regex written in the Go code is ported as a hand-written scan, never as a `std::regex`. All of them can match text of any length from the user's project, which overflows the stack in libstdc++, and a crash takes the whole server down. The scans are short because none needs backtracking, apart from one fallback in `findMovementActions`, which tries the pattern again without its optional group.
+- A scan is its own function, just above its first user, named `find<What>`. It returns what Go's `FindAllStringSubmatch` or `FindAllStringSubmatchIndex` does, up to the last group its caller uses (`findLabels` leaves out the scope), so the Go loop over the matches is ported unchanged. Its only comment is `// Go matches <pattern> here`, with the reason in the first one, and `See <that function>.` in the others that can refer to it. It goes where a doc comment would: in the header for `findDefinitions`, which two files use.
+- `\w*` and `\s*` are goutil's `regexpSkipWord` and `regexpSkipSpace`, and `\w` alone is `regexpIsWord`. They match ASCII only, as Go's do. `\b` before a word is a check that the character before it is not `regexpIsWord`.
+- The one regex that comes from the user's settings, in `ParseMiscTokens`, is a `std::regex`, and lines over 1,000 bytes are skipped. That makes a stack overflow unlikely, not impossible; see "Parsing (unit 5.3)" in REWRITE.md.
 
 ### JSON in pls
 

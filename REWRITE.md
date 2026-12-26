@@ -140,12 +140,12 @@ poryscript/  this repo, as a git submodule
 |---|---|---|
 | 5.1 | Build skeleton with poryscript as a git submodule | done |
 | 5.2 | LSP structs for the methods in use. Comes before `parse/`, whose files import the `lsp` package | done |
-| 5.3 | `parse/` (commands, constants, symbols, tokens, document) + tests | todo |
+| 5.3 | `parse/` (commands, constants, symbols, tokens, document) + tests | done |
 | 5.4 | JSON-RPC transport and single-threaded message loop with client callbacks | todo |
 | 5.5 | Handlers: lifecycle, document sync, config, caches | todo |
 | 5.6 | Handlers: completion, definition, signature help | todo |
 | 5.7 | Handlers: diagnostics, semantic tokens, code actions | todo |
-| 5.8 | Release CI; same binary names and `-v`; ship as 1.1.0, with release notes that mention the two "Deliberate fixes of Go behaviour in pls" | todo |
+| 5.8 | Release CI; same binary names and `-v`; ship as 1.1.0, with release notes that mention the three "Deliberate fixes of Go behaviour in pls" and the new rules for `symbolIncludes` expressions (see "Parsing (unit 5.3)") | todo |
 
 ### Phase 6 — VS Code extension (poryscript-language)
 
@@ -381,17 +381,21 @@ smaller JSON functions to goutil, so pls needs that commit in its submodule.
 
 ### Deliberate fixes of Go behaviour in pls
 
-The LSP specification declares these fields as `integer | string`, but Go declares them
-as strings, so the Go server answers such a message with an error. C++ accepts an integer
-since 2026-12-26. The release notes of 1.1.0 (unit 5.8) must mention both fixes; pls has
-no CHANGELOG file.
+All three date from 2026-12-26. The release notes of 1.1.0 (unit 5.8) must mention them; pls
+has no CHANGELOG file.
 
 1. **A diagnostic with a numeric `code`** (TypeScript's, for example), which made
    `textDocument/codeAction` fail when it overlapped the cursor.
 2. **A numeric `workDoneToken`** in `initialize`, `textDocument/definition`,
    `signatureHelp` and `semanticTokens/full`, and a numeric `partialResultToken` in
    `semanticTokens/full`.
+3. **Assembly constants and movement actions in a file with CRLF line endings**, which Go doesn't
+   find, except on a last line without a line ending. The review found one real project where the
+   movement macro file gives 160 commands with LF and 1 with CRLF. All 20 checkouts examined force
+   LF for `.inc` files in `.gitattributes`, so it takes a project without that.
 
+For 1 and 2, the LSP specification declares the fields as `integer | string`, but Go declares
+them as strings, so the Go server answers such a message with an error.
 `IntegerOrStringFromJson` reads them into a `json11::Json`, which is `""` when missing.
 A `bool`, array, object, fraction or integer beyond 64 bits still gives Go's error.
 
@@ -401,8 +405,121 @@ A `bool`, array, object, fraction or integer beyond 64 bits still gives Go's err
 - `codeAction/resolve` sends the client's `CodeAction` back, including the diagnostics
   in it, and a numeric `code` stays the same number there.
 
+For 3, `isLineEnd` in `src/parse_commands.cpp` accepts a `\r\n` where Go's `$` accepts only a
+`\n`. For any text, `ParseCommands` gives what Go gives after every `\r\n` is replaced with
+`\n`. A `\r` without a `\n` right after it, at the end of the text too, is still not a line ending.
+
 Harmless Go oddities, kept: the `initialize` result contains `"id":0` and
 `"tokenModifiers":null`, and `SemanticTokensProviderFull.UnmarshalJSON` stores nothing.
+
+## Parsing (unit 5.3)
+
+`src/parse_*.h`/`.cpp` hold Go's `parse` package. Nothing in it uses poryscript's lexer
+or parser: everything is matched against text. This unit added `stringsTrimSpace`,
+`bufioScanLines`, `regexpIsWord`, `regexpSkipWord` and `regexpSkipSpace` to goutil, so
+pls needs that commit in its submodule.
+
+### Regexes
+
+libstdc++'s `std::regex` uses about 320 bytes of stack for each character that a `+` or
+`*` matches, and more for each group inside it. libc++ in MSYS2 had no such limit up to
+1,000,000 characters. The longest match before a crash, about:
+
+| Expression | Linux, 8 MB | Windows, 8 MB | Windows, 2 MB | Linux, 1 MB |
+|---|---|---|---|---|
+| `(.+)`, and all of Go's own patterns | 26,000 | 19,700 | 4,900 | 3,200 |
+| `((?:(a\|b)\|(c\|(d)\|(x\|(A)))\|z)+)` | 6,200 | 5,000 | 1,230 | 780 |
+| `((((((a)?)?)?)?)*)` | 3,400 | 2,600 | 660 | 410 |
+| `((((((((((a))))))))))*` | 2,600 | 2,100 | 500 | 310 |
+
+Every pattern but `\w` reaches it: a macro file is matched
+as a whole, and a line of a script can have 65,535 bytes.
+
+| Go pattern | In | C++ |
+|---|---|---|
+| `\.macro[ \t]+(\w+)[ \t]*([ \t,\w:=]*)` | whole file | scan, `findMacros` |
+| `(\w+)([:=]?)(\w+)*` | one macro's parameters | scan, `findMacroParameters` |
+| `(?m)^[\t ]*(\w+)[\t ]*=[\t ]*([\w\d]+)[\w\t]*$` | whole file | scan, `findAssemblyConstants` |
+| `(?m)^[\t ]*(?:create_movement_action)[\t ]* ([\w\d]+)(\s*,[\t ]*([\w\d]*))?$` | whole file | scan, `findMovementActions` |
+| `\bconst\s+(\w+)\s*=` | line | scan, `findDefinitions` |
+| `\b(script\|movement\|mart\|mapscripts\|text)\s+(\w+)\s*\{`, five patterns in Go | line | scan, `findDefinitions` |
+| `^\s*(\w+)\s*(\(\s*(local\|global)\s*\))?\s*:` | line | scan, `findLabels` |
+| `\w` | one byte | `regexpIsWord` |
+| the `expression` of each `symbolIncludes` setting | line | `std::regex`; a line over 1,000 bytes is skipped |
+
+- The scans take time proportional to the input (5 MB in at most 0.25 s) and have run on
+  5 MB with a 1 MB stack. `ParseMiscTokens` with a default expression takes up to 1.2 s for 5 MB.
+  `ParseCommands` as a whole can be slower: `parseCommandDocumentation` walks back to the start of
+  the line for each macro, as in Go, so many macros on one line take quadratic time (450 KB of
+  `.macro a ` on one line: 3.3 s; for 400 KB, 2.6 s in both Go and C++).
+- **Skipping longer lines makes a crash unlikely, not impossible.** The Windows build of pls asks for an
+  8 MB stack (`--stack` in its Makefile), as Linux gives by default, and at that size every expression
+  above has room for twice the 1,000 bytes. An expression with more nested groups, or a
+  smaller `ulimit -s`, can still overflow. Other threads can get less: **unit 5.4 must run the
+  message loop on the main thread**, or give the thread it creates 8 MB.
+- The extension's default expressions are `^\s*def_special\s+(\w+)` and six of the form
+  `^\s*#define\s+(FLAG_\w+)\s+(.+)`, but users can write their own. No line in the macro
+  files, headers and scripts of the decomp projects tried is longer than 388 bytes.
+- **What users can notice in their own expressions**: an expression that `std::regex` rejects
+  silently gives no tokens, as an invalid one does in Go. Likeliest is an unescaped `{`, as in
+  `^\s*(\w+)\s*{`, which has to become `\{`. `(?i)`, `(?m)`, `(?P<name>...)` and `[[:word:]]` are
+  rejected too. libstdc++ accepts `\A`, `\z`, `\pL` and `\Q...\E` but reads them as
+  letters, so they match nothing useful. The 1.1.0 release notes and the extension's README
+  must say this. `\s` also matches `\v`, and `.` doesn't match a lone `\r`. With libc++, `^` matches
+  again after each match, so a line of repeated `def_special` gives more than one token.
+  The other differences in "Regexes in `textReplacements`" below apply too, among them
+  catastrophic backtracking, which hangs the server: `^((?:\w+\s?)+);$` takes 0.4 s
+  on one line of 24 letters and 6.4 s on 28, four times as long for every two more. libc++
+  throws instead.
+- **A line longer than 1,000 bytes gives no tokens** (accepted 2026-12-26), where Go gives all of them. Its line ending
+  doesn't count. The other lines of the file are matched as in Go, with the same line numbers.
+  Matching only the start of a long line was tried and rejected: `^.*\s(\w+)`, for the last word
+  of a line, then gave a word in the middle.
+
+### For units 5.5 to 5.7
+
+- **Positions are byte offsets**, in `lsp::Position.Character`, in the results and in the
+  arguments of `GetTokenAt` and `GetCommandCallParts`. LSP's are UTF-16 code units, and Go
+  passes one for the other. After a non-ASCII character on the line, both go wrong.
+  Lines and columns count from 0. `ToLocation` ends at the name's length in bytes.
+- **Any line and column is safe**: negative ones and ones past the end give `""` or an
+  error string.
+- **`ParseMiscTokens` can throw**, where Go panics and the server dies: a
+  `std::out_of_range` if the expression has no first group, or its first group (or for a
+  `define`, its second) is not part of a match. With libc++, also a `std::regex_error` for
+  an expression that is too complex. Nothing else exported throws. Catch it for each file in
+  `getMiscTokens`, as Go does with errors there, or one bad expression disables all completion.
+- **Order**: the package uses no map and no sort, so results are in the order of the text;
+  within a line, symbols are in the order of Go's table (script, movement, mart, mapscripts,
+  text, label). The server builds maps by name, in which the last one wins. Go's result is
+  random only where `cache.go` and `server.go` loop over a map: for a symbol defined in two files.
+- An empty result is an empty slice in Go too, never nil.
+
+- **Line endings**: the other functions don't depend on them. The ones that go line by line drop one `\r`
+  at the end of each, and macros and their documentation end before it.
+- **For unit 5.5: log a rejected `symbolIncludes` expression to stderr** (decided 2026-12-26).
+  Go logs nothing: `ParseMiscTokens` returns an empty list on a compile error, and
+  `getAndCacheMiscTokensInFile` caches it. The port does the same so far, so the caller can't
+  tell a rejected expression from one without matches; the message has to come from the
+  `catch` in `ParseMiscTokens`. The cache keeps it to one message for each file and expression
+  until the watched files change.
+
+### Go oddities kept
+
+- An assembly constant followed by a space or a comment, or with a negative value or an
+  expression, is not found.
+- On the empty line after a file's last newline, `GetTokenAt` and `GetCommandCallParts` look
+  at the line before it.
+- Reading stops at the first line of 65,536 bytes or more; nothing after it is found.
+- `#` and `//` start a comment inside a string too, so signature help fails after `"http://"`.
+- `.macro` is also found in a comment. On the first line of a file, a macro in a comment is
+  its own documentation.
+- A macro parameter written `b = 1` gives two parameters, `b` and `1`.
+- `create_movement_action a` can take its `, B` from a later line.
+- The `poryswitch` keyword has no `Kind`, unlike the others.
+
+**Harness**: `u53/run.sh` in the session's scratch directory
+(`/tmp/claude-1000/s/039245652374/scratchpad/u53`), which a reboot can clear.
 
 ## Known hazards
 
@@ -567,8 +684,8 @@ Harmless Go oddities, kept: the `initialize` result contains `"id":0` and
   refactor bugs" below.
 - **A bare `go build` in pls writes the same file as `make`** on each platform, so
   `make` can then take the Go binary for its own. Use `make go`.
-- **Regexes in pls**: Go uses RE2 syntax; `std::regex` differs. The pattern
-  compiled from a variable in `parse/token.go` needs tracing before 5.3.
+- **Regexes in pls**: the `symbolIncludes` expressions in the user's settings are now
+  ECMAScript, not RE2. See "Parsing (unit 5.3)".
 
 ## Go parser bugs to fix before 4.0.0
 
@@ -734,8 +851,15 @@ Things Marcus wants to come back to once the port is finished (after unit
 - **Other performance work and remaining bugs**: the surviving-mutant test
   gaps noted in units 1.8 and 1.9, and anything on the bug lists that unit 2.3
   leaves open.
+- **`parseCommandDocumentation` in pls takes quadratic time** for many macros on one line, as in
+  Go (unit 5.3). No real file has that.
 - **`checkScriptLabels` is still linear in the top-level statements for each
   script that has labels**, so a file of many such scripts takes quadratic time.
+- **Two bugs of the Go language server** (unit 5.3), kept in C++ for now:
+  - Signature help fails after `//` or `#` inside a string, as in `msgbox("http://x", FOO)`, because
+    `stripComment` doesn't know about strings.
+  - An assembly constant followed by a space or a comment, or set to an expression or a negative
+    number (`A = 1 @ note`, `A = B + 1`, `A = -1`), is not found.
 - **The six "Go refactor bugs"** in the string-style conversion (unit 3.1),
   listed in their own subsection above. Two of them lose or corrupt text. They
   affect only the language server's convert-string code actions.
@@ -816,3 +940,6 @@ None.
 | 2026-12-26 | Go standard-library helpers that only pls needs go in poryscript's `src/goutil`, tested with the others; each addition is a poryscript commit and a submodule pointer move in pls. |
 | 2026-12-26 | In phase 5 the LSP structs (5.2) are ported before `parse/` (5.3), which imports them. |
 | 2026-12-26 | The C++ language server accepts numeric diagnostic codes and numeric progress tokens, which the Go one rejects; the 1.1.0 release notes must say so. |
+| 2026-12-26 | pls: every fixed Go regex in `parse/` is a hand-written scan; only user-written `symbolIncludes` expressions use `std::regex`, and lines over 1,000 bytes are skipped for them. A rejected expression is logged to stderr (unit 5.5). |
+| 2026-12-26 | pls: the Windows build links with an 8 MB stack. |
+| 2026-12-26 | pls: CRLF files yield the same assembly constants and movement actions as LF files, which Go gets wrong; the other two `parse/` bugs wait until after the rewrite. |
