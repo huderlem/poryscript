@@ -32,6 +32,7 @@ static int lower(int c);
 static bool underscoreOK(const std::string& s);
 static std::string parseIntError(const std::string& s, const std::string& err);
 static std::string quote(const std::string& s);
+static int unhex(char c);
 static std::string setBool(bool& b, const std::string& s);
 static std::string setInt(int& i, const std::string& s);
 static std::tuple<int, int, bool> extract(const std::string& str, int start);
@@ -631,6 +632,38 @@ std::vector<std::string> bufioScanLines(const std::string& s)
     return lines;
 }
 
+std::string urlQueryUnescape(const std::string& s)
+{
+    std::string t;
+    for (int i = 0; i < int(s.size()); i++) {
+        if (s[i] == '%') {
+            if (i + 2 >= int(s.size()) || unhex(s[i + 1]) == -1 || unhex(s[i + 2]) == -1) {
+                return "";
+            }
+            t += char(unhex(s[i + 1]) * 16 + unhex(s[i + 2]));
+            i += 2;
+        } else if (s[i] == '+') {
+            t += ' ';
+        } else {
+            t += s[i];
+        }
+    }
+    return t;
+}
+
+// Returns -1 for a character that isn't a hexadecimal digit.
+static int unhex(char c)
+{
+    if ('0' <= c && c <= '9') {
+        return c - '0';
+    } else if ('a' <= c && c <= 'f') {
+        return c - 'a' + 10;
+    } else if ('A' <= c && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
 flagFlagSet::flagFlagSet(const std::string& name)
     : name(name)
 {
@@ -1051,12 +1084,8 @@ static int getu4(const std::string& s, int offset)
     }
     int r = 0;
     for (int i = offset + 2; i < offset + 6; i++) {
-        int c = lowerASCII(s[i]);
-        if ('0' <= c && c <= '9') {
-            c = c - '0';
-        } else if ('a' <= c && c <= 'f') {
-            c = c - 'a' + 10;
-        } else {
+        int c = unhex(s[i]);
+        if (c == -1) {
             return -1;
         }
         r = r * 16 + c;

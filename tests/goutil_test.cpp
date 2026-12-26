@@ -819,6 +819,39 @@ TEST_CASE("bufioScanLines")
     CHECK(bufioScanLines("a\n" + longest + "\r\nb") == std::vector<std::string>{"a"});
 }
 
+TEST_CASE("urlQueryUnescape")
+{
+    struct test {
+        std::string s;
+        std::string want;
+    };
+    std::vector<test> tests = {
+        {"", ""},
+        {"abc", "abc"},
+        {"file:///c%3A/a%20b.pory", "file:///c:/a b.pory"},
+        {"a+b", "a b"},
+        {"a%2Bb", "a+b"},
+        {"%2b", "+"},
+        {"%C3%A9", "é"},
+        {"é", "é"},
+        {"a%", ""},
+        {"a%2", ""},
+        {"%zz", ""},
+        {"%2g", ""},
+        {"%G2", ""},
+        {"a%2525", "a%25"},
+        {"a%25", "a%"},
+        {"%%25", ""},
+        {"%fF%0a", "\xff\n"},
+        {"%00x", std::string("\x00x", 2)},
+        {"a#b?c&d;e=f", "a#b?c&d;e=f"},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.s);
+        CHECK(urlQueryUnescape(tt.s) == tt.want);
+    }
+}
+
 TEST_CASE("flagFlagSet Parse")
 {
     struct test {

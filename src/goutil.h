@@ -104,6 +104,10 @@ std::tuple<std::string, std::string> ioutilReadFile(const std::string& filename)
 // the scan: neither it nor any line after it is returned.
 std::vector<std::string> bufioScanLines(const std::string& s);
 
+// Matches the string that Go's url.QueryUnescape returns, which is empty if s has a '%'
+// without two hexadecimal digits after it. The error is left out, because pls ignores it.
+std::string urlQueryUnescape(const std::string& s);
+
 // Matches Go's flag.ErrHelp.
 static const std::string flagErrHelp = "flag: help requested";
 
