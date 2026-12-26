@@ -341,7 +341,7 @@ if (jsonrpc2::error err = connection->Call("poryscript/readfs", uri, content)) {
 
 - Such an `error` is a `jsonrpc2::error`, not a `std::string`, in every function it is passed through, up to `handle`, because the client gets its own error code back. A `std::string` error converts to one, and so does a literal: `return {nullptr, "..."};`. `err.text` is Go's `err.Error()`.
 - `Call` can take long, but no other handler runs meanwhile. Leave out Go's mutexes: the fields, and every `Lock()` with its `Unlock()`.
-- `Conn::handleRequests` does run other handlers, inside the current one. Its only permitted use is the loop over the files in `onInitialized`, before each file. The caller must hold no reference, pointer or iterator into the server's caches or settings across it, because those handlers change them.
+- `Conn::handleRequests` does run other handlers, inside the current one. Its only permitted uses are in `onInitialized`: once before the `poryscript/getPoryscriptFiles` request, and in the loop over the files, before each file. The caller must hold no reference, pointer or iterator into the server's caches or settings across it, because those handlers change them.
 - The server's `handle` catches `const std::exception&` around all of its handlers, and returns `e.what()` as the error. `Conn` catches nothing. Two functions catch more closely: `validatePoryscriptFile`, which publishes the parser's error as a diagnostic, and `getAndCacheMiscTokensInFile`, so that one bad `symbolIncludes` expression doesn't disable completion.
 - Go's `nil` for `params` is `nullptr`.
 

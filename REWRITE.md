@@ -562,7 +562,7 @@ Go handles each message in a goroutine of its own.
   | | one at a time | 7.0 | 11.2 | 5.3 | 16.5 |
   | | C++ | 0.01 | 0.11 | 16.9 | 16.9 |
 
-  Decided by Marcus (2026-12-26): `onInitialized` calls `handleRequests` before each file, which gives the C++ rows.
+  Decided by Marcus (2026-12-26): `onInitialized` calls `handleRequests` before each file, which gives the C++ rows. Since unit 6.1 it also calls it once before the `poryscript/getPoryscriptFiles` request (decided 2026-12-26).
   The cost is that all symbols are known later, after 17 s instead of 5 s for 1,000 files;
   until then completion and go to definition lack those of the files not read yet. Unit 6.1 measured far less of a
   difference with the extension's real client library, because only `poryscript/readfs` takes time there, while `startup.py`
