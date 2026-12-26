@@ -142,10 +142,10 @@ poryscript/  this repo, as a git submodule
 | 5.2 | LSP structs for the methods in use. Comes before `parse/`, whose files import the `lsp` package | done |
 | 5.3 | `parse/` (commands, constants, symbols, tokens, document) + tests | done |
 | 5.4 | JSON-RPC transport and single-threaded message loop with client callbacks | done |
-| 5.5 | Handlers: lifecycle, document sync, config, caches | todo |
-| 5.6 | Handlers: completion, definition, signature help | todo |
-| 5.7 | Handlers: diagnostics, semantic tokens, code actions | todo |
-| 5.8 | Release CI; same binary names and `-v`; ship as 1.1.0, with release notes that mention the three "Deliberate fixes of Go behaviour in pls" and the new rules for `symbolIncludes` expressions (see "Parsing (unit 5.3)") | todo |
+| 5.5 | Handlers: lifecycle, document sync, config, caches. Done in one pass with 5.6 and 5.7, because the handlers call each other (`didOpen` runs the diagnostics) and only the whole server can be compared with Go's | done |
+| 5.6 | Handlers: completion, definition, signature help | done |
+| 5.7 | Handlers: diagnostics, semantic tokens, code actions | done |
+| 5.8 | Release CI; same binary names and `-v`; ship as 1.1.0, with release notes that mention the four "Deliberate fixes of Go behaviour in pls" and the new rules for `symbolIncludes` expressions (see "Parsing (unit 5.3)") | todo |
 
 ### Phase 6 — VS Code extension (poryscript-language)
 
@@ -314,13 +314,11 @@ into `poryscript.js` and `poryscript.wasm`. `main.cpp` exports one function,
 Work in `/mnt/d/Documents/GoWork/src/github.com/huderlem/poryscript-pls`, on its
 `cpp-rewrite` branch, from WSL. `make` compiles `src/`, the submodule's
 `poryscript/src/` without `main.cpp`, and the submodule's `json11.cpp` into
-`poryscript-pls`. `make check` runs only the tests in pls's own `tests/`.
+`poryscript-pls`. `make check` runs only the tests in pls's own `tests/`: first the unit tests and then,
+except on Windows, the session tests. Without `python3` it runs the unit tests and then fails.
 Variables and build directories are the same as here, and `make go` writes the
 Go server to `build/poryscript-pls-go`.
 
-- **Until unit 5.5 there is no server.** Where Go starts serving, `src/main.cpp`
-  prints `poryscript-pls: this C++ build has no language server yet` to stderr
-  and exits 1.
 - **Submodule**: `.gitmodules` has the GitHub URL, but the commit was fetched from
   this clone. A fresh clone of pls, and its CI, can't check out the submodule
   until `cpp-rewrite` is pushed here, so push this repo first.
@@ -364,7 +362,7 @@ smaller JSON functions to goutil, so pls needs that commit in its submodule.
   notification is written to stderr. The port has the texts of the Go versions up to
   1.23, which built 1.0.14. Newer ones also name embedded structs
   (`Position.TextDocumentPositionParams.position.line`).
-- **For units 5.4 to 5.7**:
+- **What the handlers rely on**:
   - `textDocument/codeAction` returns a nil slice, so `"result":null`, when there is
     nothing to convert. Completion and definition always return `[]`.
   - `SignatureHelp{}` is written with `"signatures":null`.
@@ -375,13 +373,12 @@ smaller JSON functions to goutil, so pls needs that commit in its submodule.
     struct. "JSON in pls" in STYLE.md says how to decode them.
   - `CodeAction.Data` is `nullopt` when missing. Go's `json.Unmarshal` then fails with
     `unexpected end of JSON input`; a `null` gives a zero `codeActionData`.
-  - `PoryscriptSettings` in `config/config.go` has JSON tags too, but belongs to unit 5.5.
 - **Harness**: `u52/run.sh` in the session's scratch directory
   (`/tmp/claude-1000/s/039245652374/scratchpad/u52`), which a reboot can clear.
 
 ### Deliberate fixes of Go behaviour in pls
 
-All three date from 2026-12-26. The release notes of 1.1.0 (unit 5.8) must mention them; pls
+All four date from 2026-12-26. The release notes of 1.1.0 (unit 5.8) must mention them; pls
 has no CHANGELOG file.
 
 1. **A diagnostic with a numeric `code`** (TypeScript's, for example), which made
@@ -393,6 +390,9 @@ has no CHANGELOG file.
    find, except on a last line without a line ending. The review found one real project where the
    movement macro file gives 160 commands with LF and 1 with CRLF. All 20 checkouts examined force
    LF for `.inc` files in `.gitattributes`, so it takes a project without that.
+4. **A `textReplacements` pattern in the font config that doesn't compile** is shown as an error on line 1 of
+   the script. Go ignores the pattern, but in C++ it is a hard error of the parser, which would otherwise leave the script without any
+   diagnostics and without a reason. It replaces the script's warnings.
 
 For 1 and 2, the LSP specification declares the fields as `integer | string`, but Go declares
 them as strings, so the Go server answers such a message with an error.
@@ -408,6 +408,14 @@ A `bool`, array, object, fraction or integer beyond 64 bits still gives Go's err
 For 3, `isLineEnd` in `src/parse_commands.cpp` accepts a `\r\n` where Go's `$` accepts only a
 `\n`. For any text, `ParseCommands` gives what Go gives after every `\r\n` is replaced with
 `\n`. A `\r` without a `\n` right after it, at the end of the text too, is still not a line ending.
+
+For 4, `validatePoryscriptFile` publishes every parser error that is not a `ParseError` this way, with range 0:0 to 0:0,
+severity Error, source `Poryscript` and the error's text. The other such errors are ones for which Go crashes (U+FFFD in a script, a negative
+`var_name_arg_position`), and with libc++ a pattern that is too complex for a text. Go's parser returns nothing but `ParseError`s,
+so Go's own branch for this is never reached.
+
+- The font config is only read for a string or `format()`. A script without one, or with a syntax error before it, gets its usual diagnostics.
+- A font config that is missing or is not valid JSON gives no diagnostic, as in Go.
 
 Harmless Go oddities, kept: the `initialize` result contains `"id":0` and
 `"tokenModifiers":null`, and `SemanticTokensProviderFull.UnmarshalJSON` stores nothing.
@@ -455,13 +463,13 @@ as a whole, and a line of a script can have 65,535 bytes.
 - **Skipping longer lines makes a crash unlikely, not impossible.** The Windows build of pls asks for an
   8 MB stack (`--stack` in its Makefile), as Linux gives by default, and at that size every expression
   above has room for twice the 1,000 bytes. An expression with more nested groups, or a
-  smaller `ulimit -s`, can still overflow. Other threads can get less: **unit 5.4 must run the
-  message loop on the main thread**, or give the thread it creates 8 MB.
+  smaller `ulimit -s`, can still overflow. Other threads can get less, so the message loop runs on
+  the main thread.
 - The extension's default expressions are `^\s*def_special\s+(\w+)` and six of the form
   `^\s*#define\s+(FLAG_\w+)\s+(.+)`, but users can write their own. No line in the macro
   files, headers and scripts of the decomp projects tried is longer than 388 bytes.
 - **What users can notice in their own expressions**: an expression that `std::regex` rejects
-  silently gives no tokens, as an invalid one does in Go. Likeliest is an unescaped `{`, as in
+  gives no tokens, as an invalid one does in Go, and is logged to stderr, which Go doesn't do. Likeliest is an unescaped `{`, as in
   `^\s*(\w+)\s*{`, which has to become `\{`. `(?i)`, `(?m)`, `(?P<name>...)` and `[[:word:]]` are
   rejected too. libstdc++ accepts `\A`, `\z`, `\pL` and `\Q...\E` but reads them as
   letters, so they match nothing useful. The 1.1.0 release notes and the extension's README
@@ -476,7 +484,7 @@ as a whole, and a line of a script can have 65,535 bytes.
   Matching only the start of a long line was tried and rejected: `^.*\s(\w+)`, for the last word
   of a line, then gave a word in the middle.
 
-### For units 5.5 to 5.7
+### For callers
 
 - **Positions are byte offsets**, in `lsp::Position.Character`, in the results and in the
   arguments of `GetTokenAt` and `GetCommandCallParts`. LSP's are UTF-16 code units, and Go
@@ -487,22 +495,15 @@ as a whole, and a line of a script can have 65,535 bytes.
 - **`ParseMiscTokens` can throw**, where Go panics and the server dies: a
   `std::out_of_range` if the expression has no first group, or its first group (or for a
   `define`, its second) is not part of a match. With libc++, also a `std::regex_error` for
-  an expression that is too complex. Nothing else exported throws. Catch it for each file in
-  `getMiscTokens`, as Go does with errors there, or one bad expression disables all completion.
+  an expression that is too complex. Nothing else exported throws. `getAndCacheMiscTokensInFile` catches it, logs it
+  and caches an empty result, or one bad expression would disable all completion.
 - **Order**: the package uses no map and no sort, so results are in the order of the text;
   within a line, symbols are in the order of Go's table (script, movement, mart, mapscripts,
   text, label). The server builds maps by name, in which the last one wins. Go's result is
-  random only where `cache.go` and `server.go` loop over a map: for a symbol defined in two files.
+  random only where `server.go` loops over a map; see "Order" in "Server (units 5.5 to 5.7)".
 - An empty result is an empty slice in Go too, never nil.
-
 - **Line endings**: the other functions don't depend on them. The ones that go line by line drop one `\r`
   at the end of each, and macros and their documentation end before it.
-- **For unit 5.5: log a rejected `symbolIncludes` expression to stderr** (decided 2026-12-26).
-  Go logs nothing: `ParseMiscTokens` returns an empty list on a compile error, and
-  `getAndCacheMiscTokensInFile` caches it. The port does the same so far, so the caller can't
-  tell a rejected expression from one without matches; the message has to come from the
-  `catch` in `ParseMiscTokens`. The cache keeps it to one message for each file and expression
-  until the watched files change.
 
 ### Go oddities kept
 
@@ -524,8 +525,7 @@ as a whole, and a line of a script can have 65,535 bytes.
 ## Message loop (unit 5.4)
 
 `src/jsonrpc2.h`/`.cpp` replace the part of `github.com/sourcegraph/jsonrpc2` v0.1.0 that the
-server uses, and `src/server_stdio_conn.h`/`.cpp` are `server/stdio_conn.go`. `main.cpp` still
-prints its placeholder.
+server uses, and `src/server_stdio_conn.h`/`.cpp` are `server/stdio_conn.go`.
 
 **Design.** `Conn::readMessages` reads a message, handles it, and reads the next. When a handler
 uses `Conn::Call`, that function reads until it has the response with its id, and puts every
@@ -547,24 +547,23 @@ Go handles each message in a goroutine of its own.
   sends a `textDocument/didOpen` (`DidOpenTextDocumentFeature`), for which the server then
   asks for the settings, parses the file and publishes diagnostics. So behind the files, as many `didOpen`s are
   waiting. Measured with `startup.py`: a completion is requested every 100 ms, and each answer to the
-  server takes 5 ms (an assumption; nothing was measured in VS Code). All three are the real Go server; the second and third are
-  scratch copies that handle one message at a time, as here, and the third also calls
-  `handleRequests` between two files. In seconds:
+  server takes 5 ms (an assumption; nothing was measured in VS Code). "One at a time" is a scratch copy
+  of the Go server without `handleRequests`. In seconds:
 
   | `.pory` files | Server | Completion wait, median | longest | Last file read | Last diagnostics |
   |---|---|---|---|---|---|
   | 30 | Go | 0.03 | 0.13 | 0.2 | 0.3 |
   | | one at a time | 0.28 | 0.38 | 0.2 | 0.6 |
-  | | with `handleRequests` | 0.01 | 0.11 | 0.6 | 0.6 |
+  | | C++ | 0.01 | 0.11 | 0.6 | 0.6 |
   | 300 | Go | 0.01 | 0.12 | 1.6 | 3.2 |
   | | one at a time | 2.1 | 3.3 | 1.6 | 5.0 |
-  | | with `handleRequests` | 0.01 | 0.11 | 5.0 | 5.0 |
-  | 1,000 | Go | 0.01 | 0.12 | 5.3 | 10.7 |
+  | | C++ | 0.01 | 0.11 | 5.0 | 5.0 |
+  | 1,000 | Go | 0.01 | 0.12 | 5.4 | 10.8 |
   | | one at a time | 7.0 | 11.2 | 5.3 | 16.5 |
-  | | with `handleRequests` | 0.01 | 0.11 | 16.7 | 16.7 |
+  | | C++ | 0.01 | 0.11 | 16.9 | 16.9 |
 
-  Decided by Marcus (2026-12-26): `onInitialized` calls `handleRequests` before each file (unit 5.5), as in the
-  third row. The cost is that all symbols are known later, after 17 s instead of 5 s for 1,000 files;
+  Decided by Marcus (2026-12-26): `onInitialized` calls `handleRequests` before each file, which gives the C++ rows.
+  The cost is that all symbols are known later, after 17 s instead of 5 s for 1,000 files;
   until then completion and go to definition lack those of the files not read yet. Look at it again only if it
   feels slow with the real extension in unit 6.1.
 - **A client that never answers a call** stops the server from handling anything else, until the
@@ -609,23 +608,8 @@ the message, but a parsed one can need about 33 bytes for each byte of its text.
   `jsonrpc2 handler: notification "..." handling error: unsupported request method '...'` to stderr.
 - `onInitialized` writes errors to stderr without a newline.
 
-### For units 5.5 to 5.7
+### Session tests
 
-- "Calling the client in pls" in STYLE.md shows how handlers use `Conn`. `New` creates it as
-
-  ```cpp
-  connection = std::make_unique<jsonrpc2::Conn>(std::make_shared<StdioRWC>(), [this](const jsonrpc2::Request& request) { return handle(request); });
-  ```
-
-  and `Run` is `connection->readMessages();`. The lambda keeps `this`, so the server object must not move.
-  `main` then returns 0.
-- **Exceptions**: the server's own `handle` (`server/server.go`, unit 5.5), not `Conn::handle`, catches
-  `const std::exception& e` around its whole `switch` and does `return {nullptr, e.what()};`. The client then gets an
-  ordinary error reply, `{"code":0,"message":"<what()>","data":null}`, and for a notification the text goes to
-  stderr. `Conn` catches nothing: an exception that leaves `handle` terminates the process, as a panic
-  does in Go.
-- While `Call` waits, no other handler runs, so nothing changes the caches, and Go's mutexes have no counterpart.
-  `Conn::handleRequests` is the exception; see STYLE.md.
 - **Session tests**, in pls's `tests/session/` (105 KB). `fakeclient.py` plays VS Code with the extension: it runs a
   script of steps, answers the server's requests (`poryscript/*`, `workspace/configuration`,
   `client/registerCapability`) from the files in `project/`, and prints every message in both directions, stderr
@@ -639,9 +623,8 @@ the message, but a parsed one can need about 33 bytes for each byte of its text.
   | `edits` | opening a `.pory` file, one with a syntax error, a `scripts.inc` and a missing file; `didChange`, changed watched files, changed settings |
   | `errors` | a client without `workspaceFolders`, unhandled methods, `shutdown` and `exit`, bad params, errors from the client |
 
-  - In pls, from WSL: `make check-session`, or `python3 tests/session/fakeclient.py --check SERVER` for another server. **It
-    fails until unit 5.7 is done**, because the C++ server has no handlers. Unit 5.7 makes `check` and CI run it.
-    Until then, the diff shows what is missing. `--help` lists the steps and options.
+  - In pls, from WSL: `make check-session`, or `python3 tests/session/fakeclient.py --check SERVER` for another server. `make check`
+    includes it, except on Windows, and so do CI's Linux and macOS jobs. `--help` lists the steps and options.
   - Record a transcript from the Go server, never from the C++ one, as long as there is a Go server, and before the Go sources are removed:
 
     ```
@@ -651,6 +634,10 @@ the message, but a parsed one can need about 33 bytes for each byte of its text.
     ```
 
     Changing a file in `project/` means recording all four again.
+  - `--check` runs on a copy of `project/` in the temporary directory, so the path of the checkout can contain spaces.
+    When recording, it can't.
+  - They also pass on Windows, although `make check` doesn't run them there:
+    `python3 tests/session/fakeclient.py --timeout 30 --quiet 1500 --check ./poryscript-pls.exe` from WSL.
   - The order of messages and the ids of calls have to match too, except while `startup` opens files, because Go's order is random
     there. Completion items are sorted.
   - A step for a notification ends after 400 ms without a message. On a slow machine use a longer `--quiet`.
@@ -659,6 +646,89 @@ the message, but a parsed one can need about 33 bytes for each byte of its text.
   were made from (`session/`), which add a client without any capabilities and the end of the input during a call;
   `startup.py`, which gives the table above; and `run.sh [SESSIONS]`, which compares the C++ layer with the Go library on
   random well-formed sessions.
+
+## Server (units 5.5 to 5.7)
+
+`src/config.*`, `src/server.*`, `src/server_cache.cpp`, `src/server_diagnostics.*` and
+`src/server_codeaction.*`. "The server in pls" in STYLE.md has the rules. This unit added
+`urlQueryUnescape` to goutil, so pls needs that commit in its submodule.
+
+**Checks.** `make check` in pls has the unit tests and the session tests ("Session tests" above).
+`/tmp/claude-1000/s/039245652374/scratchpad/u57`, which a reboot can clear, also has:
+
+- `run.sh [FIRST [COUNT]]`, which builds both servers and compares them over generated sessions, from seed FIRST on.
+  A class of differences whose name starts with `?` is one that nobody has explained. The last run,
+  2,500 sessions with 388,288 requests, had none; 1,426 sessions were fully equal. 128 sessions crashed the Go
+  server and none the C++ one.
+- `robust.py FIRST COUNT SERVER`, which sends well-formed messages with bad content and looks for crashes and hangs;
+  `deep.py SERVER...` for deep nesting and `mem.py SERVER` for memory. With ASan and UBSan, 3,000 sessions of `robust.py` (139,520
+  messages) gave no report, crash or hang. Memory was 9.7 MB after 1,000 requests and 9.9 MB after 50,000, and never more than 14.2 MB when it was read.
+- `mutate.py COUNT`, which tries 69 mutations of the server. The session tests caught 37, the unit tests 2 more, and 150
+  generated sessions 21 more, so `make check` alone misses about a third. Nine survived. Two unit tests written
+  afterwards catch five of them, one changes nothing, and three are left: a token defined twice in one file by one `symbolIncludes`
+  entry, a line-too-long warning that starts exactly at the limit, and a client that returns more settings than asked for.
+
+The fixture `tests/session/project/data/scripts/broken.pory` has another syntax error than in unit 5.4, because the C++ parser
+reports the old one differently (a unit 2.3 fix). All four transcripts were recorded again from Go.
+
+### Order
+
+Go's order is random where it loops over a map. In C++:
+
+- **The completion list** has commands, constants, symbols and `symbolIncludes` tokens, in that order as in Go. Each
+  group is sorted by name, and the symbols by file first. VS Code sorts the list itself.
+- **A name defined in two files**: go to definition and the color of a semantic token come from the file
+  that is open, or else from the one with the lowest URI. In Go it is any of them, at random each time.
+- When two command files or `symbolIncludes` entries define the same name, the last one in the settings wins, in Go too.
+
+### Differences from Go
+
+Besides the "Deliberate fixes of Go behaviour in pls", the differences of `symbolIncludes` expressions in "Parsing
+(unit 5.3)" and those in "Message loop (unit 5.4)":
+
+- **Newer parser.** The Go server of pls uses a poryscript commit without the unit 0.4 and 0.5 fixes, and the C++ parser has the unit
+  2.3 ones too. So columns after non-ASCII text, some error messages and some valid scripts differ. For example,
+  `format("a", fontId="x", ...)` after a positional font id now gives `duplicate parameter 'fontId'`.
+- **After a bad `textReplacements` pattern** (fix 4), `didOpen` and `didChange` don't ask for the macro files, because
+  only the warnings need them. The next request that needs them does.
+- **Where Go crashes, C++ goes on**, and the client gets an ordinary error reply:
+  - U+FFFD in a script: the error is shown on line 1, and there is an error for semantic tokens and code actions.
+  - A negative `var_name_arg_position` in the command config: an error on line 1 of a script that uses the command, with the
+    standard library's text.
+  - A `symbolIncludes` expression without a first group, or whose group is not part of a match: no tokens from that file, and one line
+    in the log.
+  - A request without `params`.
+  - A message that arrives right at the start, before Go has set `s.connection` (1 of 2,500 sessions).
+- **Nesting** beyond the limits in "Deep nesting overflows the stack" crashes the server, where Go goes on. 4,500 nested
+  `if`s and 17,000 parentheses work on Linux.
+
+### Windows
+
+Drive-letter URIs (`file:///c%3A/...`, as VS Code sends them, and `file:///c:/...`) work the same as in Go: 160 generated sessions with the
+Windows builds of both servers gave only the differences above. The server never turns a URI into a
+path; it unescapes it and sends it back to the client, or uses it as a key.
+
+### Go bugs kept
+
+They are not fixed. The first five can be noticed by a user.
+
+1. **URIs are unescaped more than once**, so a file whose path contains `%` or `+` is not read: the client is asked for
+   an empty URI, or for one with a space. The URIs in the server's results are unescaped too, which makes `#`, `?` and `%` ambiguous.
+2. **A `.pory` file changed on disk keeps its old text and symbols.** `clearWatchedFileCaches` leaves out documents, symbols
+   and constants, and `didOpen` doesn't read the file again. A `didChange` does.
+3. **An unknown `targetStyle` in `codeAction/resolve` replaces the string with nothing.** The server itself only sends
+   0, 1 and 2.
+4. **Converting all strings takes quadratic time**, because `refactor` splits the whole file again for every string. In C++ it takes
+   2.3 times as long as in Go, because it copies the lines: 0.03 s for 500 strings (26 KB), 0.5 s for 2,000 (108 KB; Go 0.2 s) and 7.4 s for
+   8,000 (438 KB; Go 3.2 s). `refactor.cpp` could split it once.
+5. **A string whose text is the name of a command or symbol is colored** like that command or symbol.
+6. **The command config is read again for every validation**: `cachedAutovarCommands` is never written.
+7. **`getCommands` runs for every command statement**, and asks the client for the files again each time if it can't cache
+   them, after an error for example.
+8. `cachedMiscTokens` has the URI and the expression as its key, so clearing it by URI does nothing, and two settings that
+   differ only in `type` share the first one's result.
+9. Settings are cached under both the escaped and the unescaped URI, so the client is asked twice.
+10. Signature help and semantic tokens read a file that isn't cached, but don't cache it.
 
 ## Known hazards
 
@@ -774,8 +844,8 @@ the message, but a parsed one can need about 33 bytes for each byte of its text.
     libstdc++'s recursive matcher.
   - libc++ throws `std::regex_error` at match time for a pattern it finds too
     complex (`(a+)+b` on 18 `a`s); libstdc++ backtracks exponentially instead.
-    `main` catches it. The pls handlers (unit 5.5) must catch
-    `const std::exception&` around parsing, not only `ParseError`, for this and
+    `main` catches it. The pls handlers catch
+    `const std::exception&`, not only `ParseError`, for this and
     for the bad-pattern error below.
 - **Bad `textReplacements` patterns**: a regex that fails to compile is a hard
   error (`PORYSCRIPT ERROR`, exit 1) as soon as the font config is loaded, in
@@ -806,9 +876,9 @@ the message, but a parsed one can need about 33 bytes for each byte of its text.
   `continueStack` are never reset, in Go or in C++. In Go the abandoned loop
   node stays alive; in C++ it has been freed, so calling `ParseProgram()` again
   on a parser that threw can leave `ScopeStatment` dangling. Nothing in this
-  repo reuses a parser; pls (unit 5.5) must build a new one for every parse.
+  repo reuses a parser; pls builds a new one for every parse.
 - **`refactor` panics in Go for some arguments; the port throws.** The pls
-  handlers must catch `const std::exception&`. No token lexed from the content
+  server catches `const std::exception&`. No token lexed from the content
   passed with it did this in the differential run (33,535 scripts, of which the
   lexer accepted 32,353).
   - `IsFormatStringToken`: an index of 2 or more that is greater than the number
@@ -999,6 +1069,7 @@ Things Marcus wants to come back to once the port is finished (after unit
     `stripComment` doesn't know about strings.
   - An assembly constant followed by a space or a comment, or set to an expression or a negative
     number (`A = 1 @ note`, `A = B + 1`, `A = -1`), is not found.
+- **The bugs of the Go language server's handlers**, listed in "Go bugs kept" in "Server (units 5.5 to 5.7)".
 - **The six "Go refactor bugs"** in the string-style conversion (unit 3.1),
   listed in their own subsection above. Two of them lose or corrupt text. They
   affect only the language server's convert-string code actions.
@@ -1025,6 +1096,7 @@ Things Marcus wants to come back to once the port is finished (after unit
   a commit and moving the tag to it, not a re-run.
 - **poryscript-pls CI**: its `cpp-dev.yml` passes `actionlint`, but has never run.
   It can't pass before `cpp-rewrite` is pushed here. macOS is untested there too.
+- **The C++ language server in VS Code**: tried only with the fake client, never with the real extension (unit 6.1).
 - **Playground**: tried only in Chrome 159 on Windows and node 24, not in Firefox
   or Safari, and not built on Windows or macOS.
 - **Release binaries**: the Linux one has run on Ubuntu 18.04, 20.04, 22.04 and
@@ -1085,3 +1157,4 @@ None.
 | 2026-12-26 | pls: Go-identical behaviour is required for well-formed input only; malformed input just has to be handled sanely (no crash, hang or unbounded memory). |
 | 2026-12-26 | pls: at startup `onInitialized` handles queued messages between file reads (`Conn::handleRequests()`), so the editor stays responsive; all symbols are known later than in Go. Revisit in unit 6.1 if it feels slow with the real extension. |
 | 2026-12-26 | pls: a trimmed set of session tests (fake client, fixture project, four sessions with Go transcripts, about 105 KB) lives in `tests/session/`; the full set and the harness stay in scratch. |
+| 2026-12-26 | pls: a parser failure that is not a `ParseError` (such as a `textReplacements` pattern that does not compile) is published as an error diagnostic on line 1, where Go publishes nothing or crashes. Decided by Marcus. |

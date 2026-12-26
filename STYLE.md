@@ -160,6 +160,7 @@ Every pointer-typed Go field is listed here. A new one goes in this table first.
 | `switchBranch.cases`, `switchBranch.defaultCase` | `std::vector<switchCaseBranch>`, `std::optional<switchCaseBranch>` |
 | `chunkBodies map[int]*strings.Builder` | `std::map<int, std::string>`, with `std::string& sb = chunkBodies[chunkID];` |
 | `compiledTextReplacement.regex` | `std::optional<std::regex>` |
+| `poryscriptServer.connection` (pls) | `std::unique_ptr<jsonrpc2::Conn>`; functions that Go passes it to take a `jsonrpc2::Conn&` |
 
 - A Go local that copies a struct which is move-only in C++ (`frame := ms.TableMapScripts[0].Entries[0]`) becomes a `const T&`.
 - A parameter that doesn't take ownership is `T*` or `const T*`, even when the caller holds a smart pointer; pass `.get()`.
@@ -260,7 +261,7 @@ if (std::optional<ParseError> err = expectPeek(IDENT)) {
 }
 ```
 
-At the two call sites that return `err` itself, write `throw *err;`. Never catch an exception except in `main`, pls's handlers and tests, and the two `catch (const std::regex_error& e)` around compiling a regex: `compileReplacements` rethrows it as a `std::runtime_error`, and `ParseMiscTokens` in pls returns no tokens, as Go does. No other exception types, except what `at()`, `stringSlice` and `std::string(n, ' ')` throw where Go panics (see "Containers and strings").
+At the two call sites that return `err` itself, write `throw *err;`. Never catch an exception except in `main`, pls's handlers and tests, the two `catch (const std::regex_error& e)` around compiling a regex (`compileReplacements` rethrows it as a `std::runtime_error`, and `ParseMiscTokens` in pls logs it and returns no tokens), and the one around `ParseMiscTokens` in pls's `getAndCacheMiscTokensInFile`. No other exception types, except what `at()`, `stringSlice` and `std::string(n, ' ')` throw where Go panics (see "Containers and strings").
 
 ## Go standard library
 
@@ -278,6 +279,7 @@ At the two call sites that return `err` itself, write `throw *err;`. Never catch
 | `json.Unmarshal` into a tagged struct | `json11::Json::parse`, then a hand-written `std::tuple<T, std::string> <Type>FromJson(const json11::Json& json)` next to the struct. It is PascalCase and declared in the header if used outside its file (`CommandConfigFromJson`). It looks up each tag name exactly, then ASCII case-insensitively (Go's rule) through goutil's `jsonField`. It returns an error when a field has the wrong JSON type, or a number isn't an integer or doesn't fit in an `int`; check `number_value()` before calling `int_value()`, which silently truncates and is undefined for a value out of range. A `null` field is left at its zero value, as in Go. As Go does, it records the first error and still fills in the other fields; goutil's `jsonCheckType` and `jsonInt` do the type checks that way. Recorded divergences: json11 can't tell `1.0` or `1e2` from an integer (Go rejects them), and JSON error texts differ from Go's. `tests/json11_test.cpp` records the json11 behaviour this relies on. |
 | `ioutil.ReadFile`, `ioutil.ReadAll`, `os.Create` | goutil's `ioutilReadFile(filename)` and `ioutilReadAll(f, name)`, and `std::fopen(filepath.c_str(), "w+b")`, which opens a file with the same flags as Go. Not `std::ifstream`/`std::ofstream`: they don't promise to set `errno`, and `bytes << file.rdbuf()` reads a directory as an empty file without reporting an error. Always open in binary mode. On `_WIN32`, `main` sets stdin, stdout and stderr to binary. |
 | `err.Error()` of an `*os.PathError` | `osPathError(op, path)`, called before anything else can change `errno`. The text matches Go's on Linux for every error poryscript is likely to meet, but it comes from the C library, so a few differ (`ESTALE` is `stale NFS file handle` in Go and `stale file handle` in glibc). On Windows, most differ. |
+| `uri, _ = url.QueryUnescape(uri)` | `uri = urlQueryUnescape(uri);`. It returns only the string, which is empty if there is an error, because pls always ignores the error. |
 | `flag` | goutil's `flagFlagSet`, declared as a local named `flag`, so that `flag.Bool("h", false, "...")` reads as in Go. The pointers it returns are `std::shared_ptr`. `flag.Var` with a `Set` method becomes `Func` with a lambda that calls it; the `String` method is dropped, because Go only uses it for the default value. `Parse` and `Usage` return text instead of printing it, and `parseOptions` prints it and exits, so that both can be tested. |
 | `scanner := bufio.NewScanner(strings.NewReader(content))`, then `for scanner.Scan() {` with `scanner.Text()` | `for (const std::string& text : bufioScanLines(content)) {`, with `text`. It keeps Go's limit of 65,535 bytes for a line, after which Go stops reading. |
 | `fmt.Print`, `log.Printf` | `std::cout << output`, `std::cerr << fmtSprintf(...)` |
@@ -310,6 +312,7 @@ The language server lives in its own repo, with this one as a submodule at `pory
 - `lsp/lspext/` is its own Go package, so the same rule makes `lsp/lspext/partial.go` `src/lspext_partial.h`, in `poryscript::lspext`. It is the only file of that package to port: `lsp/service.go` uses its `PartialResultParams`, in `DefinitionParams`, and nothing uses the rest.
 - Each Go package gets its own namespace inside `poryscript`, because the packages reuse names (`lsp.Command` and `parse.Command`): `namespace poryscript::parse {` ... `}  // namespace poryscript::parse`. Go's `lsp.Position` is then `lsp::Position`, and poryscript's own names (`Token`, `Lexer`) need no prefix. `main.cpp` uses plain `namespace poryscript`. A test is in the namespace of the Go package it tests: `tests/parse_token_test.cpp` in `poryscript::parse`.
 - In `lsp`, port a type, constant or function only if `server/`, `parse/`, `config/` or `main.go` uses it, or something ported needs it. A later unit that needs another one adds it, in Go's order. A type brings its whole constant block.
+- A method that Go defines in another file than its type (most of `poryscriptServer`'s) is declared in the type's header, below the type's own methods and under `// Defined in server_cache.cpp.`, and defined in the `.cpp` named after its Go file. So `server/cache.go` has no header, and `server_diagnostics.h` and `server_codeaction.h` only hold what a test calls.
 - `DocumentURI` is in `lsp_structures.h`, not `lsp_service.h`, because `lsp_structures.h` can't include the latter.
 - Every pointer field in `lsp` is a `std::optional<T>`. An unnamed struct type stays unnamed (`struct { ... } WorkspaceEdit;`), but `std::optional` needs a name, which is the field's plus `Struct`: `std::optional<HoverStruct> Hover;`. Set one with `x.Hover = TextDocumentClientCapabilities::HoverStruct();`; clang++ rejects `emplace()` for a struct nested in another.
 - A Go `/** */` comment that contains `/*` is written with `//`, because `-Wcomment` is an error under `STRICT=1`.
@@ -321,7 +324,7 @@ The language server lives in its own repo, with this one as a submodule at `pory
 
 ### Calling the client in pls
 
-`Conn::Call` and `Notify` drop Go's `ctx`, and so do the handlers. `Call` has an overload for each type of `result`: `std::string`, `std::vector<std::string>` and, for everything else, `json11::Json`.
+`Conn::Call` and `Notify` drop Go's `ctx context.Context`, and so does every function in pls that takes one: leave out the parameter and the argument. `Call` has an overload for each type of `result`: `std::string`, `std::vector<std::string>` and, for everything else, `json11::Json`.
 
 ```go
 var content string
@@ -337,10 +340,18 @@ if (jsonrpc2::error err = connection->Call("poryscript/readfs", uri, content)) {
 ```
 
 - Such an `error` is a `jsonrpc2::error`, not a `std::string`, in every function it is passed through, up to `handle`, because the client gets its own error code back. A `std::string` error converts to one, and so does a literal: `return {nullptr, "..."};`. `err.text` is Go's `err.Error()`.
-- `Call` can take long, but no other handler runs meanwhile. Don't port Go's mutexes.
+- `Call` can take long, but no other handler runs meanwhile. Leave out Go's mutexes: the fields, and every `Lock()` with its `Unlock()`.
 - `Conn::handleRequests` does run other handlers, inside the current one. Its only permitted use is the loop over the files in `onInitialized`, before each file. The caller must hold no reference, pointer or iterator into the server's caches or settings across it, because those handlers change them.
-- Only the server's `handle` catches `const std::exception&`, and returns `e.what()` as the error. `Conn` catches nothing.
+- The server's `handle` catches `const std::exception&` around all of its handlers, and returns `e.what()` as the error. `Conn` catches nothing. Two functions catch more closely: `validatePoryscriptFile`, which publishes the parser's error as a diagnostic, and `getAndCacheMiscTokensInFile`, so that one bad `symbolIncludes` expression doesn't disable completion.
 - Go's `nil` for `params` is `nullptr`.
+
+### The server in pls
+
+- `server.New()` is the constructor of `poryscriptServer`, which `main` declares as a local. The object must not move, because its connection's handler keeps a pointer to it.
+- `handle` decodes `params` with the type's `FromJson`, and returns the error if there is one. A handler takes the params as a `const T&` and returns `std::tuple<T, jsonrpc2::error>`, which `handle` returns as it is, because the result converts to JSON. For a notification it returns only the `jsonrpc2::error`, and `handle` returns `{nullptr, onTextDocumentDidOpen(params)}`. Where Go can return a nil slice, `T` is a `std::optional`, and `handle` passes it through `jsonNullable`.
+- An empty first element needs its type, `return {std::map<std::string, parse::Symbol>(), err};`, because `{{}, err}` is ambiguous.
+- Go loops over maps in a random order, and C++ in the order of the keys. Where several entries have the same name, so that the order decides which one the user gets, a comment says which one C++ takes.
+- `getCommandsInFile` returns a pointer to the map in `cachedCommands`, where `nullptr` is Go's nil map, and the map from `getCommands` holds pointers to the commands in it. `getScriptWarnings` calls `getCommands` once for each command in a script, and a copy made it 2.5 times slower than Go. The pointers are valid until the caches are cleared or a file's commands are loaded again, so never hold them across another `getCommands`, or, like every reference into the caches, across `Conn::handleRequests`. `getCommands` itself loads all of the files before it takes any pointer. The other `get...InFile` functions return copies.
 
 ### Regexes in pls
 
