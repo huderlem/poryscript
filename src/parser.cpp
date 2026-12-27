@@ -289,7 +289,7 @@ std::tuple<std::optional<std::string>, std::unique_ptr<CommandStatement>, impDat
     if (peekTokenIs(VAR)) {
         nextToken();
         if (std::optional<ParseError> err = expectPeek(LPAREN)) {
-            throw NewRangeParseError(curToken, peekToken, fmtSprintf("missing '(' after var operator. Got '%s` instead", peekToken.Literal.c_str()));
+            throw NewRangeParseError(curToken, peekToken, fmtSprintf("missing '(' after var operator. Got '%s' instead", peekToken.Literal.c_str()));
         }
         return {std::nullopt, nullptr, impData()};
     }
@@ -936,17 +936,17 @@ static std::vector<Token> parseMovementValue(Parser* p, bool allowMultiple, cons
             if (p->curToken.Type == MUL) {
                 p->nextToken();
                 if (p->curToken.Type != INT) {
-                    throw NewParseError(p->curToken, fmtSprintf("expected mulplier number for movement command, but got '%s' instead", p->curToken.Literal.c_str()));
+                    throw NewParseError(p->curToken, fmtSprintf("expected multiplier number for movement command, but got '%s' instead", p->curToken.Literal.c_str()));
                 }
                 auto [num, err] = strconvParseInt(p->curToken.Literal);
                 if (!err.empty()) {
-                    throw NewParseError(p->curToken, fmtSprintf("invalid movement mulplier integer '%s': %s", p->curToken.Literal.c_str(), err.c_str()));
+                    throw NewParseError(p->curToken, fmtSprintf("invalid movement multiplier integer '%s': %s", p->curToken.Literal.c_str(), err.c_str()));
                 }
                 if (num <= 0) {
-                    throw NewParseError(p->curToken, fmtSprintf("movement mulplier must be a positive integer, but got '%s' instead", p->curToken.Literal.c_str()));
+                    throw NewParseError(p->curToken, fmtSprintf("movement multiplier must be a positive integer, but got '%s' instead", p->curToken.Literal.c_str()));
                 }
                 if (num > 9999) {
-                    throw NewParseError(p->curToken, fmtSprintf("movement mulplier '%s' is too large. Maximum is 9999", p->curToken.Literal.c_str()));
+                    throw NewParseError(p->curToken, fmtSprintf("movement multiplier '%s' is too large. Maximum is 9999", p->curToken.Literal.c_str()));
                 }
                 int64_t i = 0;
                 for (i = 0; i < num; i++) {

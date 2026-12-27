@@ -1,4 +1,4 @@
-message=missing '(' after var operator. Got 'FLéG_1` instead
+message=missing '(' after var operator. Got 'FLéG_1' instead
 line_start=3
 line_end=3
 char_start=9

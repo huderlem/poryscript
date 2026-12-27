@@ -1,7 +1,7 @@
 # Test fixtures
 
-Input and expected-output files shared by the Go and C++ test suites. To add a
-test case, add a directory; no code changes are needed.
+Input and expected-output files for the tests of the emitter and the parser. To
+add a test case, add a directory; no code changes are needed.
 
 ## `emitter/`
 
@@ -99,7 +99,7 @@ unused number.
 - Parsing must fail. Parsing successfully fails the case.
 - The error must be a `ParseError` itself, not wrapped in another error.
 - Its message and all six positions must equal `expected_error.txt` exactly,
-  and its text (Go's `Error()`) must equal `line <line_start>: <message>`.
+  and its text (`what()`) must equal `line <line_start>: <message>`.
 
 ### `expected_error.txt`
 
@@ -126,7 +126,7 @@ unused number.
 Cases 112 and 113 put a 2-byte and a 4-byte character before the error, so
 the byte and code point columns differ.
 
-The values are what the Go parser reports, quirks included. An error that
+The values are what the parser reports, quirks included. An error that
 ends at end of input after a trailing newline ends on the line after that
 newline, at column 0 in both columns (case 010).
 

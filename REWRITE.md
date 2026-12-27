@@ -1,8 +1,10 @@
 # C++ Rewrite Tracker
 
 This file is the single source of truth for the Go → C++ rewrite. It lives on
-the `cpp-rewrite` branch and is deleted in the final unit. Update it in the
-same commit as the unit it describes.
+the `cpp-rewrite` branch. Unit 7.1 kept it, because the release of pls and the
+removal of pls's Go code still depend on it; "Open decisions" says what is to
+happen to each section when it is deleted. Update it in the same commit as the
+work it describes.
 
 ## Goal
 
@@ -22,7 +24,9 @@ version.
 - **Byte-identical output** to the Go binary is the acceptance gate. Unit 2.2
   passed it. From unit 2.3 on, output differs from Go where a fixed bug is
   involved (see the bug lists and the CHANGELOG), and nowhere else.
-- **Go stays frozen at 3.6.x** (bug fixes only) until the final unit removes it.
+- **The Go code is gone** since unit 7.1. The last commit that has it is 254a3d4:
+  `git show 254a3d4:parser/parser.go`. The last Go release is 3.6.1. pls keeps
+  its own Go code until after its 1.1.0 tag.
 - Detailed C++ conventions live in `STYLE.md` (unit 0.1).
 
 ## Workflow for every unit
@@ -46,12 +50,10 @@ session needs. Then:
   gets the diff, not the implementer's conclusions.
 - Development moved to a WSL clone after unit 1.1. Clone with
   `core.autocrlf=false`. Build and test with
-  `make all check STRICT=1 SANITIZE=1` and `go test ./...`. `all` is there
-  because `check` alone never compiles `src/main.cpp`.
-- Build the Go reference with `make go` (it writes `build/poryscript-go`),
-  never with a bare `go build`: that writes `./poryscript`, the same file the
-  default `make` target builds, and `make` then sees it as up to date and
-  leaves the Go binary in place.
+  `make all check STRICT=1 SANITIZE=1`. `all` is there because `check` alone
+  never compiles `src/main.cpp`.
+- To compare with Go, use the released 3.6.1 binary, or build the `3.6.1` tag
+  with Go 1.19 in a directory of its own, and run `tests/difftest.sh`.
 - Windows check, once per unit: MSYS2 UCRT64 at `D:\msys64` (g++ 14), on a
   Windows-side checkout, with `make all check STRICT=1`.
 - Sibling repos: the playground is worked on in `~/poryscript-playground`, a
@@ -70,12 +72,9 @@ session needs. Then:
 src/        C++ sources (token.h/.cpp, lexer.h/.cpp, ...)
             and poryscript.manifest/.rc, embedded in the Windows tool
 tests/      C++ unit tests, one file per source file
-tests/fixtures/   language-neutral golden files shared by Go and C++
+tests/fixtures/   golden files for the emitter and parser tests
 vendor/     vendored single-header dependencies
-tools/      gen_unicode_tables.go, which generates src/unicode_tables.cpp
 ```
-
-The Go packages stay where they are until unit 7.1.
 
 poryscript-pls has the same layout, next to its Go packages:
 
@@ -157,14 +156,14 @@ poryscript/  this repo, as a git submodule
 
 | Unit | Scope | Status |
 |---|---|---|
-| 7.1 | Remove Go sources; update README build/install instructions and CHANGELOG; delete this file | todo |
+| 7.1 | Remove Go sources; update README build/install instructions and CHANGELOG; fix the message typos. This file stays for now, see "Open decisions" | done |
 
 ## Release builds (unit 2.4)
 
 `.github/workflows/cpp-dev.yml` builds the three zips on pushes to `master` or
 `cpp-rewrite`, on pull requests to `master`, and on any tag. On a tag, once
-every other job has passed, its `release` job publishes them. `go-dev.yml` no
-longer runs on tags or publishes. Zip names, directory names and file lists are
+every other job has passed, its `release` job publishes them. `go-dev.yml` was
+removed in unit 7.1. Zip names, directory names and file lists are
 the same as for 3.6.1.
 
 | Zip | Built with | Runs on | 3.6.1 (Go 1.19) ran on |
@@ -183,7 +182,7 @@ the same as for 3.6.1.
 
 ### Cutting a release
 
-Move this section to the README or a maintainer document in unit 7.1.
+Move this section to a maintainer document when this file is deleted (see "Open decisions").
 
 - **Any tag publishes a normal release, which can become "Latest".** Never push a
   throwaway tag to test the workflow. Push a branch it runs on and use the zips
@@ -192,36 +191,27 @@ Move this section to the README or a maintainer document in unit 7.1.
   on a commit from before unit 2.4 is published by the old Go workflow, and
   could take "Latest" from 4.0.0.
 
-1. Finish everything under "Still to fix before 4.0.0" below. The README and
-   CHANGELOG go into the zips, so this has to happen before the tag.
+1. Read the README and the CHANGELOG once more. They go into the zips, so
+   they have to be right before the tag. Also settle whether `LICENSE.md` and
+   `vendor/json11.LICENSE.txt` go into the zips ("Open decisions").
 2. In the CHANGELOG, rename `[Unreleased]` to `[4.0.0] - <date>`, add a new empty
-   `[Unreleased]` above it, and fix the links at the bottom: `[Unreleased]`
-   compares from `4.0.0`, `[4.0.0]` is new, and the existing `[3.6.0]` link to
-   `3.6.0...3.6.1` should be `[3.6.1]`, which has none.
+   `[Unreleased]` above it, and update the links at the bottom: `[Unreleased]`
+   compares from `4.0.0`, and `[4.0.0]`, from `3.6.1`, is new.
 3. Push the branch. Check that every job passes, the macOS ones above all, since
    nothing has been tested there. Download the three artifacts from the run's
    page and try them.
-4. Merge to `master`, remove the `cpp-rewrite` line from the triggers in
-   `cpp-dev.yml`, and wait for CI to pass on `master`.
+4. Merge to `master` with a merge commit; don't squash or rebase, because `STYLE.md`,
+   `src/unicode_tables.cpp` and this file point to the Go code in commit 254a3d4,
+   whose hash would change (see also "Open decisions"). Remove the `cpp-rewrite` line from the triggers in
+   `cpp-dev.yml`, and wait for CI to pass on `master`. If `master` has
+   required status checks, take out the ones of the removed Go workflow
+   (`Build & Test on ...`) first, or the pull request can't be merged.
 5. Tag that commit without a `v`, like the existing tags:
    `git tag 4.0.0 && git push origin 4.0.0`.
 6. Wait for the whole run. If a job before `release` fails, nothing has been
    published.
 7. Add the release notes on GitHub, and check that the release is marked "Latest".
 8. Download each zip from the release and run `-v`.
-
-### Still to fix before 4.0.0
-
-All of this belongs to unit 7.1, which therefore comes before the tag.
-
-- README: the Go workflow and codecov badges.
-- README, "Basic Installation": names only the Linux zip, and says nothing about
-  the oldest supported Windows and macOS versions.
-- README, "Text Replacements": "Go-flavored regular expression".
-- README, "Building from Source" and "Running the tests": describe Go.
-- CHANGELOG: no entries yet for the C++ rewrite (building from source needs a C++
-  compiler, not Go), the change of regex dialect, a bad `textReplacements` regex
-  now being an error, dropping Windows 7 and 8, and the universal macOS binary.
 
 ## Playground build (unit 4.1)
 
@@ -767,7 +757,7 @@ They are bare executables with the same names as before, not zips, and unsigned 
 
 ### Cutting a pls release
 
-Move this section to pls's README or a maintainer document in unit 7.1.
+Move this section to a maintainer document in pls when this file is deleted (see "Open decisions").
 
 - **Publishing is the rollout.** Every user of the extension is offered the new version at the next start. The extension
   itself gets no update for this rewrite.
@@ -828,8 +818,8 @@ pls has no CHANGELOG, so they only go on GitHub's release page.
 >   else the first by path. Before, it was a random one.
 >
 > **If you changed the `symbolIncludes` setting**, check your expressions. The default ones work as before.
-> - They now use the ECMAScript syntax of C++'s `std::regex` instead of Go's RE2. For example, a literal `{` must be
->   written `\{` (`\\{` in `settings.json`), and `(?i)` and `(?P<name>...)` are not supported.
+> - They now use the ECMAScript syntax of C++'s `std::regex` instead of Go's RE2. For example, literal `{` and `}` must be
+>   written `\{` and `\}` (`\\{` and `\\}` in `settings.json`), and `(?i)` and `(?P<name>...)` are not supported.
 > - An expression that is not valid finds nothing, and is reported in the "Language Server Poryscript" output panel.
 > - `\A`, `\z`, `\pL` and `\Q...\E` are not supported either, but on Windows and Linux they may **not** be reported: the expression just finds
 >   nothing. Use `^` for `\A` and `$` for `\z`, list the letters you need instead of `\pL` (`[A-Za-z]`), and put a `\` before each
@@ -845,7 +835,7 @@ pls has no CHANGELOG, so they only go on GitHub's release page.
 
 ### Left for later units
 
-- Unit 7.1, in pls: the Go sources and `go-dev.yml`; the README's Go workflow and codecov badges, its paragraph about the Go
+- After the 1.1.0 tag, in pls: the Go sources and `go-dev.yml`; the README's Go workflow and codecov badges, its paragraph about the Go
   version and its "Notes". Its "Testing with the Poryscript VS Code Extension" tells people to edit paths into `extension.ts`;
   setting `languageServerPoryscript.poryscript-pls.path` is enough.
 - **The `symbolIncludes` expression rules are only in the 1.1.0 release notes** (decided 2026-12-26: not added to pls's README).
@@ -958,7 +948,8 @@ All with the released extension 3.2.0.
   rewritten to `\r\n`.
 - **UTF-8 positions**: the lexer tracks byte and UTF-8 character columns; pls
   depends on both.
-- **Error text**: `PORYSCRIPT ERROR: ...` messages stay identical.
+- **Error text**: `PORYSCRIPT ERROR: ...` messages stay identical, except for the
+  typos fixed in unit 7.1 (parser bug 7 below).
 - **JSON decoding**: Go matches keys case-insensitively and rejects wrong
   types; json11 does neither by default. Error text will differ. json11 also
   truncates `2.9` to 2, reads a string or boolean as 0, cannot tell `1.0`
@@ -1045,7 +1036,7 @@ All with the released extension 3.2.0.
   constants out of order across files, which emptied the `keywords` table. Header
   constants are `static const` instead; see "Types and values" in `STYLE.md`.
 - **Regexes in `textReplacements`**: 4.0.0 uses `std::regex` (ECMAScript), not
-  Go's RE2. The README's "Go-flavored" wording must change in unit 7.1. See
+  Go's RE2. The README's "Regular Expression Patterns" has what users need. See
   `regexp` in `STYLE.md`. Tested with libstdc++ 11 and libc++ 14; Apple's
   version is untested. Users can hit these differences:
   - Patterns match bytes, so `.` or a class such as `[é]` can split a UTF-8
@@ -1085,8 +1076,8 @@ All with the released extension 3.2.0.
   1 MB stack the parser segfaults at about 590 nested `if`s, 2,300 nested
   parentheses in a condition, 4,400 `&&` terms, 1,130 `||` terms, or 745
   alternating `A && B || A && B ...` groups; with 8 MB at about 4,800, 18,600,
-  over 25,000, 9,200 and about 6,000 (g++ 11, `-O2`). Not measured on native
-  Windows.
+  over 25,000, 9,200 and about 6,000 (g++ 11, `-O2`). The native Windows build
+  (g++ 14.2) compiles 1,350 nested `if`s; the others were not measured there.
 - **Playground differences from Go** (unit 4.1): invalid UTF-8 (typing U+FFFD is
   enough) shows an error, where Go panicked and the page stayed dead until a
   reload; a byte order mark at the start of an output of 16 bytes or less is
@@ -1155,8 +1146,10 @@ its behaviour too. Go 3.6.x stays as it is.
    braced case (`parser.go:1005`). The colon form works. Fixed in unit 2.3.
 7. **Typos in error messages** (lowest priority; changing them changes
    user-visible text and the parse-error fixtures): a mismatched quote in
-   ``Got '%s` instead``, and "mulplier" for "multiplier". Not fixed: the Go
-   tests read the same fixtures, so this waits for unit 7.1.
+   ``Got '%s` instead``, and "mulplier" for "multiplier". Fixed in unit 7.1, with
+   "separate by" for "separated by" in the error for a bad `-s` value.
+   That last one has no automated test, because `src/main.cpp` is outside the test
+   runner; fixtures 020 and 063 to 067 cover the other five texts.
 
 Items 1 to 4 and 6 were confirmed against real Go output; 5 and 7 by reading.
 
@@ -1262,6 +1255,24 @@ from them to exercise text replacements. No source file changed as a result.
   against 7.2 ms for 1,145 calls), which profiling attributes to copying the
   font's width table on each call (`font = it->second` in `src/parser.cpp`),
   not to `std::regex`. Not changed.
+- **Run again in unit 7.1** on Linux, with `tests/difftest.sh`, against 3.6.1 built from its tag with Go
+  1.19.13: 46,737 runs over the same files and flag sets. 634 differ, all explained by unit 2.3: 633 only
+  in the line markers of autovar commands, and one in the line number of an unknown default font. None of the
+  files has an error whose text changed in unit 7.1.
+
+## Left for after 4.0.0
+
+- **Release pls 1.1.0**: "Cutting a pls release", and the "Checklist for the trial in VS Code" before it.
+- **Then remove pls's Go code**: see "Left for later units" in "Release builds of pls (unit 5.8)". It waits for the 1.1.0 tag, so
+  that the session transcripts can still be recorded from the Go server.
+- **Publish the playground**: "Playground build (unit 4.1)".
+- **Delete this file**, once the plan in "Open decisions" is carried out.
+- Everything under "After the rewrite" below.
+
+Removing the Go code here doesn't affect pls's Go code. pls's `go.mod` takes the module from GitHub, at
+`v0.0.0-20261004142702-c32481161c76`, which is commit c324811 on `master`, and has no `replace`. Its transcripts don't contain any of
+the messages changed in unit 7.1. Once pls moves its submodule past unit 7.1, `poryscript/` has no `go.mod` any more and counts as
+part of pls's own module, but it has no Go files, so `go vet ./...` and `go test ./...` find nothing in it.
 
 ## After the rewrite
 
@@ -1304,7 +1315,7 @@ Things Marcus wants to come back to once the port is finished (after unit
 - **MSYS2 clang++**: units 1.1 to 1.9 pass `make check STRICT=1` with clang++ 23
   (CLANG64), run by hand during units 1.3 to 1.9. It is not part of the per-unit
   Windows check or CI, and no test in `tests/` covers the initialisation order.
-- **CI**: no job of either workflow, as they now stand, has ever run on GitHub;
+- **CI**: no job of `cpp-dev.yml`, as it now stands, has ever run on GitHub;
   the branch is local. Unit 2.4 ran every Linux job of `cpp-dev.yml` in an Ubuntu
   26.04 root filesystem (g++ 15.2, clang++ 21), the Windows `package` steps in a
   local MSYS2, and the `release` step with a stand-in for `gh`. Not run at all:
@@ -1333,12 +1344,37 @@ Things Marcus wants to come back to once the port is finished (after unit
   26.04 and Alpine 3.10, all on a 5.15 kernel. The Windows one has run on
   Windows 11 only.
 - **`tests/difftest.sh`**: not run on macOS or through `shellcheck`.
-- **Go's `vendor/` handling**: `go.mod` says `go 1.13`, so Go ignores the
-  top-level `vendor/` directory. Do not raise it while Go code remains.
 
 ## Open decisions
 
-None.
+**On hold (decided 2026-12-27).** The rewrite stays on the `cpp-rewrite` branches of poryscript and pls for now, while the owner
+sees whether the community takes it up. Until he says otherwise: no merge to `master`, no 4.0.0 or pls 1.1.0 release, and
+`master` keeps the Go implementation in both repositories. The decisions below wait for that, and so do "Cutting a release" and
+"Cutting a pls release".
+
+From unit 7.1. Each has a recommendation; nothing here has been decided.
+
+1. **What happens to this file.** Delete it after pls's Go code is gone, and move these parts first:
+
+   | Section | Goes to |
+   |---|---|
+   | Release builds, Cutting a release | a new `RELEASING.md` here, without the steps that are only for 4.0.0 |
+   | Playground build | the playground's README: flags, browsers, the copied font config |
+   | Language server build, LSP types, Parsing, Message loop, Server | a maintainer document in pls, without the comparisons with Go |
+   | Release builds of pls, Cutting a pls release, "What the extension relies on" | a `RELEASING.md` in pls |
+   | Release notes for 1.1.0 | GitHub's release page |
+   | VS Code extension | nowhere, except for what the extension relies on |
+   | Known hazards | `STYLE.md`, if they explain code that looks wrong (lexer oddities, regexes, JSON, deep nesting); what users need is in the README and CHANGELOG |
+   | Go refactor bugs, "Go bugs kept", After the rewrite, what is left of Not yet verified | GitHub issues |
+   | Everything else: goal, rules, units, the fixed bugs, the differential run, the decision log | nowhere; it stays in git's history |
+
+2. **What happens to `STYLE.md`.** Keep it. Its rules still apply to every change, and pls uses it. When this file is deleted,
+   replace its references to this file, and move "poryscript-pls" to pls.
+3. **How to point to the Go code.** `STYLE.md`, `src/unicode_tables.cpp` and this file name commit 254a3d4, whose hash changes with a
+   squash, a rebase or GitHub's "Rebase and merge". Recommended: push a permanent branch, such as `go-final`, at that commit, and name it in
+   the text instead of the hash. Not a tag, because any tag publishes a release. The branch has not been created.
+4. **json11's license.** It is MIT, which asks for its notice in copies of the software. The zips contain neither
+   `vendor/json11.LICENSE.txt` nor `LICENSE.md` (nor did 3.6.1's have the latter). Recommended: add both to the zips in `cpp-dev.yml`.
 
 ## Decision log
 
@@ -1394,3 +1430,4 @@ None.
 | 2026-12-26 | The VS Code extension gets no changes for this rewrite; the released 3.2.0 downloads the C++ server as it is. This replaces "the extension update (unit 6.1) comes last" in the entry above: there is no extension release step. Its known issues (arm64 VS Code, in-place overwrite on update) stay as they are. Decided by Marcus. |
 | 2026-12-26 | pls: `onInitialized` gets one more `handleRequests()` call, before the `poryscript/getPoryscriptFiles` request, so a first `didOpen` and completion don't wait for the file list. Decided by Marcus. |
 | 2026-12-26 | The `symbolIncludes` expression rules are not added to the pls README; the 1.1.0 release notes carry them. The setting is not new (in pls since 2022, documented by example in the extension's README), and no document ever said which regex syntax it uses. Decided by Marcus. |
+| 2026-12-27 | The rewrite stays on the `cpp-rewrite` branches for the time being; nothing is merged or released until the owner has seen whether the community takes it up. The open decisions of unit 7.1 wait for that. |

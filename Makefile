@@ -2,7 +2,7 @@
 # The enforced contract is to provide a default target to compile the tool and a
 # "clean" target to sweep everything up
 
-.PHONY: all go check clean FORCE
+.PHONY: all check clean FORCE
 
 EXE :=
 MANIFEST_OBJECT :=
@@ -59,10 +59,6 @@ all: $(TARGET)
 build/config: FORCE
 	@mkdir -p $(@D)
 	@[ "`cat $@ 2>/dev/null`" = "$(OBJ_DIR)" ] || echo $(OBJ_DIR) > $@
-
-# The Go version, to compare the C++ one with
-go:
-	go build -o build/poryscript-go$(EXE)
 
 check: $(TEST_RUNNER)
 	./$(TEST_RUNNER)

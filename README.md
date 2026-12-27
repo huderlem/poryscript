@@ -1,6 +1,6 @@
 # Poryscript
 
-[![Actions Status](https://github.com/huderlem/poryscript/workflows/Go/badge.svg)](https://github.com/huderlem/poryscript/actions) [![codecov](https://codecov.io/gh/huderlem/poryscript/branch/master/graph/badge.svg)](https://codecov.io/gh/huderlem/poryscript)
+[![Actions Status](https://github.com/huderlem/poryscript/actions/workflows/cpp-dev.yml/badge.svg)](https://github.com/huderlem/poryscript/actions)
 
 
 Use the online [Poryscript Playground](http://www.huderlem.com/poryscript-playground/) to test it out, and install the [VS Code Poryscript extension](https://marketplace.visualstudio.com/items?itemName=karathan.poryscript) to make writing scripts even easier!
@@ -88,7 +88,14 @@ Convert a `.pory` script to a compiled `.inc` script, which can be directly incl
 
 ## Basic Installation
 To automatically convert your Poryscript scripts when compiling a decomp project, perform these two steps:
-1. Create a new `tools/poryscript/` directory, and add the `poryscript` command-line executable tool to it. If you are using WSL, download the `poryscript-linux.zip` binary. Also copy `command_config.json` and `font_config.json` to the same location.
+1. Create a new `tools/poryscript/` directory, and add the `poryscript` command-line executable tool to it. Download the zip file for the system you build the decomp project on from the [Releases](https://github.com/huderlem/poryscript/releases). Also copy `command_config.json` and `font_config.json`, which are in the same zip file, to the same location.
+
+| Zip File | Use It For |
+| -------- | ---------- |
+| `poryscript-linux.zip` | WSL, and any 64-bit (x86-64) Linux distribution |
+| `poryscript-mac.zip` | macOS 11 or later, on both Apple silicon and Intel |
+| `poryscript-windows.zip` | 64-bit Windows 10 or later, if you *don't* use WSL |
+
 ```
 # For example, on Windows, place the files here.
 pokeemerald/tools/poryscript/poryscript.exe
@@ -124,7 +131,7 @@ generated: $(AUTO_GEN_TARGETS)
 ```
 
 ## Install as a Git Submodule
-Users may wish to install Poryscript as a dependency of their project if they work with other collaborators or wish to use Github's Continuous Integration. To accomplish this, we can integrate the tool as a [Git submodule](https://git-scm.com/book/en/v2/Git-Tools-Submodules). This has an additional benefit of automatically rebuilding Poryscript from source when bumping to a new version.
+Users may wish to install Poryscript as a dependency of their project if they work with other collaborators or wish to use Github's Continuous Integration. To accomplish this, we can integrate the tool as a [Git submodule](https://git-scm.com/book/en/v2/Git-Tools-Submodules). This has an additional benefit of automatically rebuilding Poryscript from source when bumping to a new version. Building it only takes `make` and a C++17 compiler, such as `g++` or `clang++`. The decomp projects' own tools are built with a C++ compiler, too, so there is usually nothing else to install.
 
 1. Initialize the Git submodule. If you use a fork of Poryscript to implement custom features, replace the `https://github.com/huderlem/poryscript` URL with the appropriate URL for your fork.
 
@@ -589,7 +596,7 @@ text MyText {
 ### Text Replacements
 Poryscript can automatically replace shorthand patterns in your strings with their expanded forms. This is useful for characters that are annoying to type (like `♂`, `♀`, `é`) or for shorthand commands (like `{PAUSE_30}`). Replacements are defined in the `textReplacements` array in `font_config.json` and are applied to all text.
 
-Each replacement entry has a `pattern` and a `replacement`. By default, patterns are matched as plain strings. Set `"regex": true` to use a Go-flavored regular expression with capture group support (`$1`, `$2`, etc.).
+Each replacement entry has a `pattern` and a `replacement`. By default, patterns are matched as plain strings. Set `"regex": true` to use a regular expression with capture group support (`$1`, `$2`, etc.). See [Regular Expression Patterns](#regular-expression-patterns) for the supported syntax.
 
 The included `font_config.json` comes with the following default replacements:
 
@@ -630,6 +637,15 @@ You can add your own replacements to `font_config.json`:
 ```
 
 Note that JSON requires double-escaping backslashes. A literal `\e` pattern is written as `"\\e"` in JSON. For regex patterns that need to match a literal backslash (like `\h`), use `"\\\\h"` in JSON.
+
+#### Regular Expression Patterns
+Regex patterns use the [ECMAScript syntax](https://en.cppreference.com/w/cpp/regex/ecmascript) of C++'s `std::regex`, which is similar to JavaScript's. A few things to look out for:
+- An invalid pattern is an error.
+- Inline flags like `(?i)` and named groups like `(?P<name>...)` are not supported.
+- Literal `{`, `}`, `[`, and `]` must be escaped with a backslash, such as `\{` and `\}`, which are `"\\{"` and `"\\}"` in JSON.
+- `\A`, `\z`, `\pL`, and `\Q...\E` are not supported either. Depending on your system, using them may **not** be reported as an error, and the pattern just won't match what you expect.
+- Patterns match bytes, not characters, and characters like `é` or `♂` consist of several bytes. So, `.` only matches a part of such a character. Instead of `[éè]`, write `(?:é|è)`, and instead of `é+`, write `(?:é)+`.
+- In the replacement, write `${1}` instead of `$1` when a letter, digit, or underscore comes right after it (e.g. `${1}_FOO`). Use `$$` for a literal `$`.
 
 ### Custom Text Encoding
 When Poryscript compiles text, the resulting text content is rendered using the `.string` assembler directive. The decomp projects' build process then processes those `.string` directives and substituted the string characters with the game-specific text representation. It can be useful to specify different types of strings, though. For example, implementing print-debugging commands might make use of ASCII text. Poryscript allows you to specify which assembler directive to use for text. Simply add the directive as a prefix to the string content like this:
@@ -1044,28 +1060,29 @@ These instructions will get you setup and working with Poryscript's code. You ca
 
 ## Building from Source
 
-First, install [Go](http://golang.org).  Poryscript has no additional dependencies.  It uses Go modules, so you shouldn't need to be located in a Go workspace.
+First, install `make` and a C++ compiler that supports C++17.  Poryscript has no additional dependencies.
+- **Linux and WSL**: `sudo apt install build-essential` on Ubuntu and Debian, or the equivalent packages of your distribution.
+- **macOS**: `xcode-select --install`
+- **Windows**: Install [MSYS2](https://www.msys2.org), open its *UCRT64* terminal, and run `pacman -S make mingw-w64-ucrt-x86_64-gcc`.
 
 Navigate to the Poryscript working directory, and build it:
 ```
 cd your/path/to/poryscript
-go build
+make
 ```
 
-This will create a `poryscript` executable binary in the same directory. Then you can simply install it into your project by running `./install.sh ../yourprojectname` instead of manually copying the files over, similarly to how agbcc is installed into projects.
+This will create a `poryscript` executable binary (`poryscript.exe` on Windows) in the same directory. Then you can simply install it into your project by running `./install.sh ../yourprojectname` instead of manually copying the files over, similarly to how agbcc is installed into projects.
 
 ## Running the tests
 
-Poryscript has automated tests for its `emitter`, `parser`, and `lexer` packages. To run all of the tests from the base directory:
+Poryscript has automated tests for its emitter, parser, and lexer, among others. To build and run all of the tests from the base directory:
 ```
-> go test ./...
-?       github.com/huderlem/poryscript  [no test files]
-?       github.com/huderlem/poryscript/ast      [no test files]
-ok      github.com/huderlem/poryscript/emitter  0.523s
-ok      github.com/huderlem/poryscript/lexer    0.273s
-ok      github.com/huderlem/poryscript/parser   0.779s
-?       github.com/huderlem/poryscript/token    [no test files]
+> make check
+...
+[doctest] Status: SUCCESS!
 ```
+
+When changing the code, use `make all check STRICT=1`, which turns compiler warnings into errors. On Linux and macOS, also add `SANITIZE=1` to catch memory errors.
 
 
 # Versioning

@@ -5,6 +5,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Changed
+- Poryscript is now written in C++ instead of Go. The language and the command-line options are the same as before, and so is the output, except for the bug fixes below.
+    - Building Poryscript from source, or using it as a Git submodule, no longer requires Go. It only takes `make` and a C++17 compiler, such as `g++` or `clang++`.
+- The macOS release now runs on both Apple silicon and Intel. It requires macOS 11 or later.
+- The Windows release now requires Windows 10 or later. File names and `-s` values with non-ASCII characters require Windows 10 version 1903 or later.
+- Regular expressions in the `textReplacements` of `font_config.json` now use the ECMAScript syntax of C++'s `std::regex` instead of Go's syntax. The default configuration works as before, but check your own patterns if they have `"regex": true`.
+    - Inline flags like `(?i)` and named groups like `(?P<name>...)` are not supported, and literal `{`, `}`, `[`, and `]` must be escaped, such as `\{` and `\}`.
+    - `\A`, `\z`, `\pL`, and `\Q...\E` are not supported, but may not be reported as an error.
+    - Patterns match bytes instead of characters. So, `.` and `[éè]` only match a part of a character like `é`.
+- An invalid regular expression in `textReplacements` is now an error. Previously, there was at most a warning, and the affected texts could be corrupted.
+- Invalid UTF-8 in a script now results in a regular error message instead of a crash.
+- A negative `var_name_arg_position` in `command_config.json` now results in an error instead of a crash.
+- The details in the error messages for invalid JSON config files are worded differently. On Windows, so are the ones for files that can't be opened.
+- On Windows, non-ASCII characters in messages are garbled in a console that doesn't use the UTF-8 code page.
+- Scripts with an extreme amount of nesting, such as more than a thousand `if` statements inside each other, can now crash Poryscript.
+
+### Removed
+- Remove the Go packages. Go programs that import them can keep using version 3.6.1.
+
 ### Fixed
 - Fix bug where positions at the very end of a file that ends with a newline reported a UTF-8 character position of `1` instead of `0` (affects positions reported to the language server).
 - Fix bug where the list of valid fontIDs in the "unknown fontID" error message was printed in random order.
@@ -23,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Fix bug where `format()` didn't report a duplicate `fontId` or `maxLineLength` when the first one was its second unnamed parameter (such scripts used to compile and are now an error).
 - Fix bug where some duplicate labels weren't reported: a label that is defined twice in the same script, or that clashes with one of that script's auto-generated movement labels, such as `MyScript_Movement_0` (such scripts used to compile and are now an error; most of them already failed in the assembler, but a label after a `break` statement used to be dropped and can now be a duplicate).
 - Fix bug where the error for an unknown default font in `format()` was reported at line 0.
+- Fix typos in error messages: "mulplier" is now "multiplier" in the errors for repeated movement commands, "separate by" is now "separated by" in the error for an invalid `-s` option, and the quotes around the unexpected token now match in the "missing '(' after var operator" error.
 
 ## [3.6.1] - 2026-05-31
 ### Fixed
@@ -215,10 +235,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Initial Release
 
 [Unreleased]: https://github.com/huderlem/poryscript/compare/3.6.1...HEAD
-[3.6.0]: https://github.com/huderlem/poryscript/compare/3.6.0...3.6.1
+[3.6.1]: https://github.com/huderlem/poryscript/compare/3.6.0...3.6.1
 [3.6.0]: https://github.com/huderlem/poryscript/compare/3.5.2...3.6.0
-[3.5.1]: https://github.com/huderlem/poryscript/compare/3.5.1...3.5.2
-[3.5.0]: https://github.com/huderlem/poryscript/compare/3.5.0...3.5.1
+[3.5.2]: https://github.com/huderlem/poryscript/compare/3.5.1...3.5.2
+[3.5.1]: https://github.com/huderlem/poryscript/compare/3.5.0...3.5.1
 [3.5.0]: https://github.com/huderlem/poryscript/compare/3.4.0...3.5.0
 [3.4.0]: https://github.com/huderlem/poryscript/compare/3.3.0...3.4.0
 [3.3.0]: https://github.com/huderlem/poryscript/compare/3.2.0...3.3.0

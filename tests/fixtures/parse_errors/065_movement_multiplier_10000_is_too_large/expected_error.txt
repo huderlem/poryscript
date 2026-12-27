@@ -1,4 +1,4 @@
-message=movement mulplier '10000' is too large. Maximum is 9999
+message=movement multiplier '10000' is too large. Maximum is 9999
 line_start=3
 line_end=3
 char_start=11

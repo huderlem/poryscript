@@ -45,8 +45,7 @@ static void compareOutput(const std::string& name, const std::string& expected, 
 static void runEmitTests(const std::vector<emitTest>& tests, const std::string& inputFilepath);
 
 // The emitter test cases live in tests/fixtures/emitter, one directory per
-// case, so that the Go and C++ implementations are checked against the same
-// files. See tests/fixtures/README.md for the layout.
+// case. See tests/fixtures/README.md for the layout.
 static const std::string fixturesDir = "tests/fixtures/emitter";
 
 TEST_CASE("TestEmitFixtures")

@@ -1,7 +1,0 @@
-message=invalid movement mulplier integer '999999999999999999999999999999999': strconv.ParseInt: parsing "999999999999999999999999999999999": value out of range
-line_start=3
-line_end=3
-char_start=11
-char_end=44
-utf8_char_start=11
-utf8_char_end=44

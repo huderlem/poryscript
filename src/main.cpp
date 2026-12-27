@@ -53,7 +53,7 @@ std::string mapOption::Set(const std::string& value)
 {
     std::vector<std::string> result = stringsSplitN(value, "=", 2);
     if (result.size() != 2) {
-        return fmtSprintf("expected key-value option to be separate by '=', but got '%s' instead", value.c_str());
+        return fmtSprintf("expected key-value option to be separated by '=', but got '%s' instead", value.c_str());
     }
     opt[result[0]] = result[1];
     return "";

@@ -1,4 +1,4 @@
-message=movement mulplier must be a positive integer, but got '-2' instead
+message=movement multiplier must be a positive integer, but got '-2' instead
 line_start=3
 line_end=3
 char_start=11

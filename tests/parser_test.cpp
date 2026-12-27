@@ -1227,8 +1227,7 @@ script Test {
 }
 
 // The parse error test cases live in tests/fixtures/parse_errors, one
-// directory per case, so that the Go and C++ implementations are checked
-// against the same files. See tests/fixtures/README.md for the layout.
+// directory per case. See tests/fixtures/README.md for the layout.
 static const std::string parseErrorFixturesDir = "tests/fixtures/parse_errors";
 
 TEST_CASE("TestParseErrorFixtures")

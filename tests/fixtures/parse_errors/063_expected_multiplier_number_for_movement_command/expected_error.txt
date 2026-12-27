@@ -1,4 +1,4 @@
-message=expected mulplier number for movement command, but got 'walk_down' instead
+message=expected multiplier number for movement command, but got 'walk_down' instead
 line_start=3
 line_end=3
 char_start=11
