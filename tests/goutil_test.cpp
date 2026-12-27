@@ -331,38 +331,6 @@ TEST_CASE("stringsTrimLeft and stringsTrimRight")
     }
 }
 
-TEST_CASE("stringsTrimRightFunc")
-{
-    struct test {
-        std::string s;
-        std::string want;
-    };
-    std::vector<test> tests = {
-        {"", ""},
-        {"abc", "abc"},
-        {"abc \t\r\n", "abc"},
-        {" abc", " abc"},
-        {" \n ", ""},
-        {"a b ", "a b"},
-        {"é ", "é"},
-        {"a\xc2\xa0\xc2\x85", "a"},
-        {"a\xe3\x80\x80\xe2\x80\x83", "a"},
-        {"a\xff ", "a\xff"},
-        {"a \xff", "a \xff"},
-        {"a\xa0", "a\xa0"},
-        {"a\x85", "a\x85"},
-        {"日", "日"},
-        {"a\xe2\x80\x8b", "a\xe2\x80\x8b"},
-        {std::string("a\x00" "b ", 4), std::string("a\x00" "b", 3)},
-        {std::string("a\x00 ", 3), std::string("a\x00", 2)},
-        {std::string("a \x00", 3), std::string("a \x00", 3)},
-    };
-    for (const test& tt : tests) {
-        CAPTURE(tt.s);
-        CHECK(stringsTrimRightFunc(tt.s, unicodeIsSpace) == tt.want);
-    }
-}
-
 TEST_CASE("stringsTrimSpace")
 {
     struct test {
@@ -376,8 +344,7 @@ TEST_CASE("stringsTrimSpace")
         {" \t\n\v\f\rabc \t\n\v\f\r", "abc"},
         {" a b ", "a b"},
         {" é ", "é"},
-        {"\xc2\xa0\xc2\x85" "a\xc2\xa0\xc2\x85", "a"},
-        {" \xe3\x80\x80 a \xe2\x80\x83 ", "a"},
+        {" \xc2\xa0 a \xe3\x80\x80 ", "\xc2\xa0 a \xe3\x80\x80"},
         {"\xe2\x80\x8b", "\xe2\x80\x8b"},
         {" \xff ", "\xff"},
         {"\xa0" "a\x85", "\xa0" "a\x85"},
@@ -532,110 +499,6 @@ TEST_CASE("utf8AppendRune and stringFromRune")
         utf8AppendRune(sb, tt.r);
         CHECK(sb == "abc" + tt.want);
     }
-}
-
-TEST_CASE("unicodeIsLetter, unicodeIsDigit and unicodeIsSpace")
-{
-    struct test {
-        char32_t r = 0;
-        bool wantLetter = false;
-        bool wantDigit = false;
-        bool wantSpace = false;
-    };
-    std::vector<test> tests = {
-        {0x0000, false, false, false},
-        {0x0009, false, false, true},
-        {0x000A, false, false, true},
-        {0x000B, false, false, true},
-        {0x000C, false, false, true},
-        {0x000D, false, false, true},
-        {0x000E, false, false, false},
-        {0x001F, false, false, false},
-        {0x0020, false, false, true},
-        {0x0030, false, true, false},
-        {0x0039, false, true, false},
-        {0x002F, false, false, false},
-        {0x003A, false, false, false},
-        {0x0040, false, false, false},
-        {0x0041, true, false, false},
-        {0x005A, true, false, false},
-        {0x005B, false, false, false},
-        {0x005F, false, false, false},
-        {0x0060, false, false, false},
-        {0x0061, true, false, false},
-        {0x007A, true, false, false},
-        {0x007B, false, false, false},
-        {0x007F, false, false, false},
-        {0x0085, false, false, true},
-        {0x00A0, false, false, true},
-        {0x00AA, true, false, false},
-        {0x00B2, false, false, false},
-        {0x00B5, true, false, false},
-        {0x00BA, true, false, false},
-        {0x00D7, false, false, false},
-        {0x00E9, true, false, false},
-        {0x00F7, false, false, false},
-        {0x00FF, true, false, false},
-        {0x0100, true, false, false},
-        {0x02C5, false, false, false},
-        {0x02C6, true, false, false},
-        {0x02BC, true, false, false},
-        {0x0300, false, false, false},
-        {0x0660, false, true, false},
-        {0x0669, false, true, false},
-        {0x066A, false, false, false},
-        {0x0967, false, true, false},
-        {0x1680, false, false, true},
-        {0x180E, false, false, false},
-        {0x2000, false, false, true},
-        {0x200A, false, false, true},
-        {0x200B, false, false, false},
-        {0x2028, false, false, true},
-        {0x2029, false, false, true},
-        {0x202F, false, false, true},
-        {0x205F, false, false, true},
-        {0x2060, false, false, false},
-        {0x2160, false, false, false},
-        {0x3000, false, false, true},
-        {0x3042, true, false, false},
-        {0x4E00, true, false, false},
-        {0x9FFC, true, false, false},
-        {0x9FFD, false, false, false},
-        {0xD7A3, true, false, false},
-        {0xD800, false, false, false},
-        {0xDFFF, false, false, false},
-        {0xFEFF, false, false, false},
-        {0xFF10, false, true, false},
-        {0xFF21, true, false, false},
-        {0xFFFD, false, false, false},
-        {0xFFFF, false, false, false},
-        {0x10000, true, false, false},
-        {0x104A0, false, true, false},
-        {0x1D7FF, false, true, false},
-        {0x1F600, false, false, false},
-        {0x1FBF9, false, true, false},
-        {0x2A6DD, true, false, false},
-        {0x3134A, true, false, false},
-        {0x10FFFF, false, false, false},
-        {0x110000, false, false, false},
-        {0x7FFFFFFF, false, false, false},
-        {0xFFFFFFFF, false, false, false},
-    };
-    for (const test& tt : tests) {
-        CAPTURE(uint32_t(tt.r));
-        CHECK(unicodeIsLetter(tt.r) == tt.wantLetter);
-        CHECK(unicodeIsDigit(tt.r) == tt.wantDigit);
-        CHECK(unicodeIsSpace(tt.r) == tt.wantSpace);
-    }
-}
-
-// These fail if unicode_tables.cpp is generated from a newer Unicode version.
-TEST_CASE("unicode tables are Unicode 13")
-{
-    CHECK(!unicodeIsLetter(0x0870));   // A letter since Unicode 14
-    CHECK(!unicodeIsLetter(0x31350));  // A letter since Unicode 15
-    CHECK(!unicodeIsDigit(0x16AC0));   // A digit since Unicode 14
-    CHECK(!unicodeIsDigit(0x11F50));   // A digit since Unicode 15
 }
 
 TEST_CASE("strconvParseInt")
@@ -1062,12 +925,12 @@ TEST_CASE("regexpExpandString")
         {"$1x", ""},
         {"${1}x", "aax"},
         {"$1_", ""},
-        {"$1é", ""},
-        {"$1٣", ""},
+        {"$1é", "aaé"},
+        {"$1٣", "aa٣"},
         {"$1-", "aa-"},
         {"$x", ""},
         {"${x}", ""},
-        {"$é", ""},
+        {"$é", "$é"},
         {"$01", ""},
         {"$", "$"},
         {"a$", "a$"},
@@ -1104,9 +967,9 @@ TEST_CASE("regexpIsWord, regexpSkipWord and regexpSkipSpace")
     std::string space;
     for (int i = 0; i < 256; i++) {
         std::string c(1, char(i));
-        CHECK(regexpIsWord(c[0]) == (i < 0x80 && (unicodeIsLetter(i) || unicodeIsDigit(i) || i == '_')));
         int index = 0;
         regexpSkipWord(c, index);
+        CHECK(regexpIsWord(c[0]) == (index == 1));
         if (index == 1) {
             word += c;
         }

@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - Patterns match bytes instead of characters. So, `.` and `[éè]` only match a part of a character like `é`.
 - An invalid regular expression in `textReplacements` is now an error. Previously, there was at most a warning, and the affected texts could be corrupted.
 - Invalid UTF-8 in a script now results in a regular error message instead of a crash.
+- Non-ASCII characters that aren't letters, such as `♀` and emoji, are now allowed in names. Previously, each one was a separate token, so an argument like `A♀B` was written to the output as `A ♀ B`.
+    - In the body of a `script`, `movement`, or `mart`, such a character used to be an error. Now, `lock♀` is written to the output as it is.
+    - A name with such a character attached is a different name: with `const A = 5`, `A♀` is no longer replaced with `5 ♀`.
+    - Such a character directly before a string is now the string's type, like `ascii` in `ascii"Hi"`. Previously, it was ignored in `msgbox(♀"Hi")`.
+    - Invisible characters are still never part of a name: non-ASCII spaces, such as the no-break space, zero-width characters, and the byte-order mark.
+- Only ASCII digits are now numbers, and only ASCII whitespace is now trimmed from the end of a `raw` block.
+- In the `replacement` of a `textReplacements` entry with `"regex": true`, `$1` can now be directly followed by a non-ASCII letter, as in `$1é`. Previously, both were dropped.
 - A negative `var_name_arg_position` in `command_config.json` now results in an error instead of a crash.
 - The details in the error messages for invalid JSON config files are worded differently. On Windows, so are the ones for files that can't be opened.
 - On Windows, non-ASCII characters in messages are garbled in a console that doesn't use the UTF-8 code page.

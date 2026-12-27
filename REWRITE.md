@@ -200,8 +200,8 @@ Move this section to a maintainer document when this file is deleted (see "Open 
 3. Push the branch. Check that every job passes, the macOS ones above all, since
    nothing has been tested there. Download the three artifacts from the run's
    page and try them.
-4. Merge to `master` with a merge commit; don't squash or rebase, because `STYLE.md`,
-   `src/unicode_tables.cpp` and this file point to the Go code in commit 254a3d4,
+4. Merge to `master` with a merge commit; don't squash or rebase, because `STYLE.md`
+   and this file point to the Go code in commit 254a3d4,
    whose hash would change (see also "Open decisions"). Remove the `cpp-rewrite` line from the triggers in
    `cpp-dev.yml`, and wait for CI to pass on `master`. If `master` has
    required status checks, take out the ones of the removed Go workflow
@@ -987,8 +987,9 @@ All with the released extension 3.2.0.
     unnamed struct type is written `struct { ... }`, and a number as json11 prints it.
     Syntax errors have json11's text.
   - Nesting deeper than 200 is a syntax error; Go allows 10,000.
-- **Unicode**: the lexer accepts any Unicode letter in identifiers, so the port
-  carries generated tables matching the Go version that built 3.6.1.
+- **Unicode**: the lexer accepts any non-ASCII character in identifiers, except
+  a short list of invisible ones, where Go accepts only Unicode letters. The port first carried generated tables to match
+  Go; W1 removed them (see "Warts").
 - **`strconv.ParseInt` base-0 rules** (`0435` octal, `09` an error) and its
   user-visible error text.
 - **OS error text** (`open x: no such file or directory`) matches Go on Linux.
@@ -1025,13 +1026,12 @@ All with the released extension 3.2.0.
   passes them to the editor as LSP character offsets, which are UTF-16 by
   default; that mismatch for characters outside the BMP exists today and the
   port must not change it by accident.
-- **Lexer oddities the port reproduces on purpose**: the invalid-UTF-8 error
-  reports the wrong line and column after a newline; a valid U+FFFD character
+- **Lexer oddities the port reproduces on purpose**: a valid U+FFFD character
   is rejected as invalid UTF-8; a NUL byte is treated as end of input but
   lexing continues past it, and the end-of-input token it produces is placed
-  after the NUL; a lone `\r` is whitespace but not a line break; an illegal
-  multi-byte character's token has the wrong start byte column (its UTF-8
-  column is right).
+  after the NUL; a lone `\r` is whitespace but not a line break. Two more went away with W7: the
+  wrong position in the invalid-UTF-8 error after a newline, and the wrong start
+  byte column of an illegal multi-byte character.
 - **Static initialisation order**: MSYS2's clang++ initialises `inline` header
   constants out of order across files, which emptied the `keywords` table. Header
   constants are `static const` instead; see "Types and values" in `STYLE.md`.
@@ -1305,6 +1305,52 @@ Things Marcus wants to come back to once the port is finished (after unit
   listed in their own subsection above. Two of them lose or corrupt text. They
   affect only the language server's convert-string code actions.
 
+## Warts (C++ cleanup after the port)
+
+The port followed "port, don't redesign", so the C++ still reads like Go. The owner wants these triaged and addressed
+(2026-12-27). The list comes from a survey by counts and headers, not from a full read. Where an item is taken up,
+"Port, don't redesign" and the matching `STYLE.md` rules give way to it; update `STYLE.md` in the same commit.
+
+| # | Wart | Size | What C++ written first would do | Status |
+|---|---|---|---|---|
+| W1 | Unicode tables (`src/unicode_tables.cpp`), only there so five lexer checks match Go's `unicode.IsLetter`, `IsDigit`, `IsSpace` | 700 lines | ASCII digits and whitespace; any non-ASCII character is an identifier letter, except a few invisible ones | done, with W7 |
+| W2 | `goutil` carries code only pls uses (JSON decoding, URL unescape, line scanning), with its tests | about 27 functions | Move it to pls. Reverses the unit 5.1 decision | open |
+| W3 | A clone of Go's `flag` package, with flags as `shared_ptr` | part of `goutil.cpp` | A short argument loop in `main.cpp`. Usage and error text would no longer match Go's | open |
+| W4 | Two error styles: Go's `(value, err)` as `std::tuple<T, std::string>`, next to exceptions for parse errors | 122 tuple mentions, 133 throws | One style | open |
+| W5 | `fmtSprintf` with `.c_str()` on every argument | 160 call sites | Concatenation or a small typed formatter | open |
+| W6 | AST type switches through `dynamic_cast`; `shared_ptr` where Go shared pointers | 22 casts, 53 `shared_ptr` mentions | `std::variant` or virtual methods, single ownership. The largest redesign | open, probably leave |
+| W7 | The lexer decodes UTF-8 into `char32_t`; `readString` returns a 6-element tuple | `lexer.cpp` | Work on bytes; return a struct | done, with W1; see below |
+| W8 | Go-emulating wrappers around `std::regex`, and Go-identical OS and number error text | part of `goutil.cpp` | `std::regex` directly, plain messages. Error text changes | open |
+| W9 | Go naming and layout: capitalised exports, all-public structs, `this->` in the lexer, `int` sizes with casts | everywhere | C++ conventions. Pure churn | open, probably leave |
+
+Suggested order: W1 with W7, then W2 and W3, then W4 and W5. A full file-by-file read has not been done and may add to the list.
+The measured speed gap to Go (see "After the rewrite") has not been profiled; W5 is a likely contributor.
+
+**W1 with W7** (2026-12-27). The lexer reads bytes, and its constructor checks once that the input is valid UTF-8. That check stays because passing
+the bytes on would put a Latin-1 script's bad bytes in the output without an error, and a script saved as UTF-16 would end at its first NUL byte
+and fail with a confusing error. The tables were also used outside the lexer, by two goutil functions. What changed, against Go and the C++ before it:
+
+- A visible non-ASCII character that isn't a Unicode letter, such as `♀` or an emoji, is part of an identifier; it was an ILLEGAL token, or an INT for
+  a non-ASCII digit. The effects, each checked by running both versions:
+  - The parser accepts ILLEGAL tokens as command arguments and puts spaces between tokens, so `foo(A♀B)` gave `foo A ♀ B`, and now gives `foo A♀B`.
+  - In the body of a `script`, `movement` or `mart`, one was a compile error, such as "could not parse statement for '♀'". Now `lock♀`, `walk_up♀`
+    and `ITEM_A♀` are written to the output as they are, and `end♀` isn't recognised as `end`.
+  - A constant followed by one no longer matches. With `const A = 5`, `setvar(X, A♀)` gave `setvar X, 5 ♀`, and now gives `setvar X, A♀`.
+  - One directly before a string is now a string type: `msgbox(♀"Hi")` emitted `.string "Hi$"`, and now `.♀ "Hi"`.
+  - A non-ASCII digit is no longer part of a number: `foo(-٣, 0٣)` gave `foo -٣, 0٣`, and now gives `foo - ٣, 0 ٣`.
+- Invisible characters are the exception: the non-ASCII spaces, U+200B to U+200D, U+2060 and U+FEFF are never part of an identifier, and each is still
+  an ILLEGAL token. In a name nobody would see them, and the error would only come from the assembler. So a no-break space around `lock` is still
+  "could not parse statement for ' '" (with that space in the quotes), and `setvar(X, A<NBSP>)` still gives `setvar X, 5 <NBSP>`. Only the start byte
+  column of the token changed: it is now right. Other invisible characters, such as the soft hyphen U+00AD, are not on the list and join the name.
+- The end of a `raw` block keeps non-ASCII spaces.
+- Invalid UTF-8 is reported before any other error, even after a NUL byte, and with the right line and column after a newline.
+- In a `textReplacements` replacement, a group name ends at a non-ASCII letter or digit: `$1é` is group 1 and an `é`. It was empty, as in Go.
+- `stringsTrimSpace`, which only pls uses, trims ASCII whitespace only. In pls that affects macro descriptions and header lines.
+
+Old and new gave the same output, errors and exit codes in 46,737 runs over the real-project corpus, and the same tokens for its 9,347 files. On 180,000
+generated scripts every difference was one of the first three above. Lexing the whole corpus is about 1.7 times as fast (140 to 240 MB/s), but compiling
+takes only about 4% less time for a 17 KB script (2.14 to 2.05 ms) and 13% less for a 1.2 MB one (47 to 41 ms).
+
 ## Not yet verified
 
 - **macOS**: nothing has been run on macOS or built with Apple's clang++,
@@ -1370,7 +1416,7 @@ From unit 7.1. Each has a recommendation; nothing here has been decided.
 
 2. **What happens to `STYLE.md`.** Keep it. Its rules still apply to every change, and pls uses it. When this file is deleted,
    replace its references to this file, and move "poryscript-pls" to pls.
-3. **How to point to the Go code.** `STYLE.md`, `src/unicode_tables.cpp` and this file name commit 254a3d4, whose hash changes with a
+3. **How to point to the Go code.** `STYLE.md` and this file name commit 254a3d4, whose hash changes with a
    squash, a rebase or GitHub's "Rebase and merge". Recommended: push a permanent branch, such as `go-final`, at that commit, and name it in
    the text instead of the hash. Not a tag, because any tag publishes a release. The branch has not been created.
 4. **json11's license.** It is MIT, which asks for its notice in copies of the software. The zips contain neither
@@ -1431,3 +1477,5 @@ From unit 7.1. Each has a recommendation; nothing here has been decided.
 | 2026-12-26 | pls: `onInitialized` gets one more `handleRequests()` call, before the `poryscript/getPoryscriptFiles` request, so a first `didOpen` and completion don't wait for the file list. Decided by Marcus. |
 | 2026-12-26 | The `symbolIncludes` expression rules are not added to the pls README; the 1.1.0 release notes carry them. The setting is not new (in pls since 2022, documented by example in the extension's README), and no document ever said which regex syntax it uses. Decided by Marcus. |
 | 2026-12-27 | The rewrite stays on the `cpp-rewrite` branches for the time being; nothing is merged or released until the owner has seen whether the community takes it up. The open decisions of unit 7.1 wait for that. |
+| 2026-12-27 | After the port, the C++ gets a cleanup of what only exists because it was ported from Go ("Warts"). First: drop the Unicode tables and make the lexer work on bytes (W1, W7). |
+| 2026-12-27 | W1: any non-ASCII character is an identifier letter, except a short fixed list of invisible ones (the non-ASCII spaces, U+200B to U+200D, U+2060, U+FEFF), which stay ILLEGAL tokens as in Go, and so compile errors except in command arguments, because in a name nobody would see them. Decided by the owner. |

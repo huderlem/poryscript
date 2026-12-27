@@ -50,10 +50,7 @@ std::string stringsTrimLeft(const std::string& s, const std::string& cutset);
 // Matches Go's strings.TrimRight.
 std::string stringsTrimRight(const std::string& s, const std::string& cutset);
 
-// Matches Go's strings.TrimRightFunc.
-std::string stringsTrimRightFunc(const std::string& s, const std::function<bool(char32_t)>& f);
-
-// Matches Go's strings.TrimSpace.
+// Matches Go's strings.TrimSpace, except that it only trims ASCII whitespace.
 std::string stringsTrimSpace(const std::string& s);
 
 // Matches Go's utf8.RuneError.
@@ -71,15 +68,6 @@ void utf8AppendRune(std::string& sb, char32_t r);
 
 // Matches Go's string(r).
 std::string stringFromRune(char32_t r);
-
-// Matches Go's unicode.IsLetter.
-bool unicodeIsLetter(char32_t r);
-
-// Matches Go's unicode.IsDigit.
-bool unicodeIsDigit(char32_t r);
-
-// Matches Go's unicode.IsSpace.
-bool unicodeIsSpace(char32_t r);
 
 // Matches Go's strconv.ParseInt(s, 0, 64), returning err.Error() as the error.
 // The error text prints a non-ASCII character in s as it is, where Go escapes
@@ -155,7 +143,8 @@ struct flagFlagSet {
 std::vector<std::vector<int>> regexpFindAllStringSubmatchIndex(const std::regex& re, const std::string& s);
 
 // Matches Go's string(re.ExpandString(nil, tmpl, src, match)), for an re
-// without named groups, which ECMAScript doesn't have.
+// without named groups, which ECMAScript doesn't have. Unlike in Go, the name
+// after a '$' ends at a non-ASCII character: "$1é" is group 1 and an "é".
 std::string regexpExpandString(const std::string& tmpl, const std::string& src, const std::vector<int>& match);
 
 // Matches Go's \w, which is ASCII only. std::regex's depends on the locale.

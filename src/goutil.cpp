@@ -19,14 +19,11 @@
 
 #include "json11.hpp"
 
-#include "unicode_tables.h"
-
 namespace poryscript {
 
 static int indexFrom(const std::string& s, const std::string& substr, int start);
 static bool containsRune(const std::string& s, char32_t r);
 static std::tuple<char32_t, int> decodeLastRune(const std::string& s, int end);
-static bool isInTable(const unicodeRange* table, int tableLen, char32_t r);
 static std::tuple<uint64_t, std::string> parseUint(const std::string& s);
 static int lower(int c);
 static bool underscoreOK(const std::string& s);
@@ -201,17 +198,12 @@ std::string stringsTrimLeft(const std::string& s, const std::string& cutset)
 
 std::string stringsTrimRight(const std::string& s, const std::string& cutset)
 {
-    return stringsTrimRightFunc(s, [&](char32_t r) { return containsRune(cutset, r); });
-}
-
-std::string stringsTrimRightFunc(const std::string& s, const std::function<bool(char32_t)>& f)
-{
     char32_t ch = 0;
     int size = 0;
     int end = int(s.size());
     for (; end > 0; end -= size) {
         std::tie(ch, size) = decodeLastRune(s, end);
-        if (!f(ch)) {
+        if (!containsRune(cutset, ch)) {
             break;
         }
     }
@@ -220,17 +212,8 @@ std::string stringsTrimRightFunc(const std::string& s, const std::function<bool(
 
 std::string stringsTrimSpace(const std::string& s)
 {
-    std::string trimmed = stringsTrimRightFunc(s, unicodeIsSpace);
-    char32_t ch = 0;
-    int size = 0;
-    int start = 0;
-    for (; start < int(trimmed.size()); start += size) {
-        std::tie(ch, size) = utf8DecodeRuneInString(trimmed, start);
-        if (!unicodeIsSpace(ch)) {
-            break;
-        }
-    }
-    return trimmed.substr(start);
+    static const std::string space = " \t\n\v\f\r";
+    return stringsTrimLeft(stringsTrimRight(s, space), space);
 }
 
 std::tuple<char32_t, int> utf8DecodeRuneInString(const std::string& s, int offset)
@@ -336,40 +319,6 @@ std::string stringFromRune(char32_t r)
     std::string sb;
     utf8AppendRune(sb, r);
     return sb;
-}
-
-static bool isInTable(const unicodeRange* table, int tableLen, char32_t r)
-{
-    int lo = 0;
-    int hi = tableLen;
-    while (lo < hi) {
-        int m = lo + (hi - lo) / 2;
-        const unicodeRange& range = table[m];
-        if (range.Lo <= r && r <= range.Hi) {
-            return (r - range.Lo) % range.Stride == 0;
-        }
-        if (r < range.Lo) {
-            hi = m;
-        } else {
-            lo = m + 1;
-        }
-    }
-    return false;
-}
-
-bool unicodeIsLetter(char32_t r)
-{
-    return isInTable(unicodeLetter, unicodeLetterLen, r);
-}
-
-bool unicodeIsDigit(char32_t r)
-{
-    return isInTable(unicodeDigit, unicodeDigitLen, r);
-}
-
-bool unicodeIsSpace(char32_t r)
-{
-    return isInTable(unicodeWhiteSpace, unicodeWhiteSpaceLen, r);
 }
 
 std::tuple<int64_t, std::string> strconvParseInt(const std::string& s)
@@ -907,15 +856,8 @@ static std::tuple<int, int, bool> extract(const std::string& str, int start)
         brace = true;
         start++;
     }
-    char32_t ch = 0;
-    int size = 0;
     int i = start;
-    for (; i < int(str.size()); i += size) {
-        std::tie(ch, size) = utf8DecodeRuneInString(str, i);
-        if (!unicodeIsLetter(ch) && !unicodeIsDigit(ch) && ch != '_') {
-            break;
-        }
-    }
+    regexpSkipWord(str, i);
     if (i == start) {
         // empty name is not okay
         return {0, 0, false};

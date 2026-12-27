@@ -10,60 +10,68 @@
 
 namespace poryscript {
 
-static Token newSingleCharToken(const Type& tokenType, char32_t ch, int lineNumber, int charNumber, int utf8CharNumber);
-static bool isLetter(char32_t ch);
-static bool isHexDigit(char32_t ch);
+static void checkUtf8(const std::string& input);
+static Token newSingleCharToken(const Type& tokenType, char ch, int lineNumber, int charNumber, int utf8CharNumber);
+static bool isLetter(char ch);
+static int invisibleCharSize(const std::string& input, int position);
+static bool isDigit(char ch);
+static bool isHexDigit(char ch);
 
 Lexer::Lexer(const std::string& input)
     : input(input), lineNumber(1)
 {
+    checkUtf8(input);
     readChar();
+}
+
+// Throws an error if input isn't valid UTF-8, such as a file saved as UTF-16. A
+// U+FFFD is an error too, because editors put it where they couldn't read a character.
+static void checkUtf8(const std::string& input)
+{
+    int lineNumber = 1;
+    int lineStart = 0;
+    int size = 0;
+    for (int i = 0; i < int(input.size()); i += size) {
+        char32_t r = 0;
+        std::tie(r, size) = utf8DecodeRuneInString(input, i);
+        if (r == utf8RuneError) {
+            throw std::runtime_error(fmtSprintf("Unable to parse invalid UTF-8 character on line %d and character %d", lineNumber, i - lineStart));
+        }
+        if (r == '\n') {
+            lineNumber++;
+            lineStart = i + 1;
+        }
+    }
 }
 
 void Lexer::readChar()
 {
-    char32_t prevCh = ch;
-    int charSize = 0;
-    char32_t charRune = 0;
-    if (readPosition < int(input.size())) {
-        std::tie(charRune, charSize) = utf8DecodeRuneInString(input, readPosition);
-        if (charRune == utf8RuneError) {
-            throw std::runtime_error(fmtSprintf("Unable to parse invalid UTF-8 character on line %d and character %d", lineNumber, charNumber));
-        }
+    if (ch == '\n') {
+        lineNumber++;
+        charNumber = 0;
+        utf8CharNumber = 0;
     }
-    ch = charRune;
-    position = readPosition;
-    readPosition += charSize;
     prevCharNumber = charNumber;
     prevUtf8CharNumber = utf8CharNumber;
-    charNumber += charSize;
-    if (charSize > 0) {
-        utf8CharNumber++;
-    }
-    if (prevCh == U'\n') {
-        lineNumber++;
-        prevCharNumber = 0;
-        prevUtf8CharNumber = 0;
-        charNumber = charSize;
-        // Count the character just read, unless this is the end of the input.
-        utf8CharNumber = 0;
-        if (charSize > 0) {
-            utf8CharNumber = 1;
+    position = readPosition;
+    ch = 0;
+    if (readPosition < int(input.size())) {
+        ch = input[readPosition];
+        readPosition++;
+        charNumber++;
+        // Count characters, not the continuation bytes inside them.
+        if ((ch & 0xC0) != 0x80) {
+            utf8CharNumber++;
         }
     }
 }
 
-char32_t Lexer::peekChar() const
+char Lexer::peekChar() const
 {
     if (readPosition >= int(input.size())) {
         return 0;
     }
-    char32_t r = 0;
-    std::tie(r, std::ignore) = utf8DecodeRuneInString(input, readPosition);
-    if (r == utf8RuneError) {
-        return 0;
-    }
-    return r;
+    return input[readPosition];
 }
 
 Token Lexer::NextToken()
@@ -81,16 +89,15 @@ Token Lexer::NextToken()
 
     skipWhitespaceAndComments();
 
-    switch (this->ch) {
-    case U'*':
-        tok = newSingleCharToken(MUL, this->ch, lineNumber, charNumber, utf8CharNumber);
+    switch (ch) {
+    case '*':
+        tok = newSingleCharToken(MUL, ch, lineNumber, charNumber, utf8CharNumber);
         break;
-    case U'=':
-        if (peekChar() == U'=') {
-            char32_t ch = this->ch;
+    case '=':
+        if (peekChar() == '=') {
             readChar();
             tok.Type = EQ;
-            tok.Literal = stringFromRune(ch) + stringFromRune(this->ch);
+            tok.Literal = "==";
             tok.LineNumber = lineNumber;
             tok.EndLineNumber = lineNumber;
             tok.StartCharIndex = charNumber - 2;
@@ -98,15 +105,14 @@ Token Lexer::NextToken()
             tok.EndCharIndex = charNumber;
             tok.EndUtf8CharIndex = utf8CharNumber;
         } else {
-            tok = newSingleCharToken(ASSIGN, this->ch, lineNumber, charNumber, utf8CharNumber);
+            tok = newSingleCharToken(ASSIGN, ch, lineNumber, charNumber, utf8CharNumber);
         }
         break;
-    case U'!':
-        if (peekChar() == U'=') {
-            char32_t ch = this->ch;
+    case '!':
+        if (peekChar() == '=') {
             readChar();
             tok.Type = NEQ;
-            tok.Literal = stringFromRune(ch) + stringFromRune(this->ch);
+            tok.Literal = "!=";
             tok.LineNumber = lineNumber;
             tok.EndLineNumber = lineNumber;
             tok.StartCharIndex = charNumber - 2;
@@ -114,15 +120,14 @@ Token Lexer::NextToken()
             tok.EndCharIndex = charNumber;
             tok.EndUtf8CharIndex = utf8CharNumber;
         } else {
-            tok = newSingleCharToken(NOT, this->ch, lineNumber, charNumber, utf8CharNumber);
+            tok = newSingleCharToken(NOT, ch, lineNumber, charNumber, utf8CharNumber);
         }
         break;
-    case U'<':
-        if (peekChar() == U'=') {
-            char32_t ch = this->ch;
+    case '<':
+        if (peekChar() == '=') {
             readChar();
             tok.Type = LTE;
-            tok.Literal = stringFromRune(ch) + stringFromRune(this->ch);
+            tok.Literal = "<=";
             tok.LineNumber = lineNumber;
             tok.EndLineNumber = lineNumber;
             tok.StartCharIndex = charNumber - 2;
@@ -130,15 +135,14 @@ Token Lexer::NextToken()
             tok.EndCharIndex = charNumber;
             tok.EndUtf8CharIndex = utf8CharNumber;
         } else {
-            tok = newSingleCharToken(LT, this->ch, lineNumber, charNumber, utf8CharNumber);
+            tok = newSingleCharToken(LT, ch, lineNumber, charNumber, utf8CharNumber);
         }
         break;
-    case U'>':
-        if (peekChar() == U'=') {
-            char32_t ch = this->ch;
+    case '>':
+        if (peekChar() == '=') {
             readChar();
             tok.Type = GTE;
-            tok.Literal = stringFromRune(ch) + stringFromRune(this->ch);
+            tok.Literal = ">=";
             tok.LineNumber = lineNumber;
             tok.EndLineNumber = lineNumber;
             tok.StartCharIndex = charNumber - 2;
@@ -146,15 +150,14 @@ Token Lexer::NextToken()
             tok.EndCharIndex = charNumber;
             tok.EndUtf8CharIndex = utf8CharNumber;
         } else {
-            tok = newSingleCharToken(GT, this->ch, lineNumber, charNumber, utf8CharNumber);
+            tok = newSingleCharToken(GT, ch, lineNumber, charNumber, utf8CharNumber);
         }
         break;
-    case U'&':
-        if (peekChar() == U'&') {
-            char32_t ch = this->ch;
+    case '&':
+        if (peekChar() == '&') {
             readChar();
             tok.Type = AND;
-            tok.Literal = stringFromRune(ch) + stringFromRune(this->ch);
+            tok.Literal = "&&";
             tok.LineNumber = lineNumber;
             tok.EndLineNumber = lineNumber;
             tok.StartCharIndex = charNumber - 2;
@@ -162,15 +165,14 @@ Token Lexer::NextToken()
             tok.EndCharIndex = charNumber;
             tok.EndUtf8CharIndex = utf8CharNumber;
         } else {
-            tok = newSingleCharToken(ILLEGAL, this->ch, lineNumber, charNumber, utf8CharNumber);
+            tok = newSingleCharToken(ILLEGAL, ch, lineNumber, charNumber, utf8CharNumber);
         }
         break;
-    case U'|':
-        if (peekChar() == U'|') {
-            char32_t ch = this->ch;
+    case '|':
+        if (peekChar() == '|') {
             readChar();
             tok.Type = OR;
-            tok.Literal = stringFromRune(ch) + stringFromRune(this->ch);
+            tok.Literal = "||";
             tok.LineNumber = lineNumber;
             tok.EndLineNumber = lineNumber;
             tok.StartCharIndex = charNumber - 2;
@@ -178,30 +180,30 @@ Token Lexer::NextToken()
             tok.EndCharIndex = charNumber;
             tok.EndUtf8CharIndex = utf8CharNumber;
         } else {
-            tok = newSingleCharToken(ILLEGAL, this->ch, lineNumber, charNumber, utf8CharNumber);
+            tok = newSingleCharToken(ILLEGAL, ch, lineNumber, charNumber, utf8CharNumber);
         }
         break;
-    case U'(':
-        tok = newSingleCharToken(LPAREN, this->ch, lineNumber, charNumber, utf8CharNumber);
+    case '(':
+        tok = newSingleCharToken(LPAREN, ch, lineNumber, charNumber, utf8CharNumber);
         break;
-    case U')':
-        tok = newSingleCharToken(RPAREN, this->ch, lineNumber, charNumber, utf8CharNumber);
+    case ')':
+        tok = newSingleCharToken(RPAREN, ch, lineNumber, charNumber, utf8CharNumber);
         break;
-    case U'[':
-        tok = newSingleCharToken(LBRACKET, this->ch, lineNumber, charNumber, utf8CharNumber);
+    case '[':
+        tok = newSingleCharToken(LBRACKET, ch, lineNumber, charNumber, utf8CharNumber);
         break;
-    case U']':
-        tok = newSingleCharToken(RBRACKET, this->ch, lineNumber, charNumber, utf8CharNumber);
+    case ']':
+        tok = newSingleCharToken(RBRACKET, ch, lineNumber, charNumber, utf8CharNumber);
         break;
-    case U',':
-        tok = newSingleCharToken(COMMA, this->ch, lineNumber, charNumber, utf8CharNumber);
+    case ',':
+        tok = newSingleCharToken(COMMA, ch, lineNumber, charNumber, utf8CharNumber);
         break;
-    case U':':
-        tok = newSingleCharToken(COLON, this->ch, lineNumber, charNumber, utf8CharNumber);
+    case ':':
+        tok = newSingleCharToken(COLON, ch, lineNumber, charNumber, utf8CharNumber);
         break;
-    case U'"':
+    case '"':
         return readStringToken();
-    case U'`':
+    case '`':
         tok.StartCharIndex = charNumber - 1;
         tok.StartUtf8CharIndex = utf8CharNumber - 1;
         tok.LineNumber = lineNumber;
@@ -211,14 +213,14 @@ Token Lexer::NextToken()
         tok.EndUtf8CharIndex = prevUtf8CharNumber;
         tok.EndLineNumber = lineNumber;
         return tok;
-    case U'{':
-        tok = newSingleCharToken(LBRACE, this->ch, lineNumber, charNumber, utf8CharNumber);
+    case '{':
+        tok = newSingleCharToken(LBRACE, ch, lineNumber, charNumber, utf8CharNumber);
         break;
-    case U'}':
-        tok = newSingleCharToken(RBRACE, this->ch, lineNumber, charNumber, utf8CharNumber);
+    case '}':
+        tok = newSingleCharToken(RBRACE, ch, lineNumber, charNumber, utf8CharNumber);
         break;
-    case U'0':
-        if (peekChar() == U'x') {
+    case '0':
+        if (peekChar() == 'x') {
             tok.StartCharIndex = charNumber - 1;
             tok.StartUtf8CharIndex = utf8CharNumber - 1;
             tok.Type = INT;
@@ -252,7 +254,20 @@ Token Lexer::NextToken()
         tok.EndUtf8CharIndex = utf8CharNumber;
         break;
     default:
-        if (isLetter(this->ch)) {
+        if (int size = invisibleCharSize(input, position); size > 0) {
+            tok.StartCharIndex = prevCharNumber;
+            tok.StartUtf8CharIndex = prevUtf8CharNumber;
+            tok.Type = ILLEGAL;
+            tok.LineNumber = lineNumber;
+            tok.Literal = input.substr(position, size);
+            for (int i = 0; i < size; i++) {
+                readChar();
+            }
+            tok.EndLineNumber = lineNumber;
+            tok.EndCharIndex = prevCharNumber;
+            tok.EndUtf8CharIndex = prevUtf8CharNumber;
+            return tok;
+        } else if (isLetter(ch)) {
             tok.StartCharIndex = prevCharNumber;
             tok.StartUtf8CharIndex = prevUtf8CharNumber;
             tok.LineNumber = lineNumber;
@@ -264,18 +279,18 @@ Token Lexer::NextToken()
             // If the immediately-next character is the start of a
             // STRING token, then this is a STRINGTYPE token, instead
             // of an IDENT.
-            if (this->ch == U'"') {
+            if (ch == '"') {
                 Token nextToken = readStringToken();
                 queuedTokens.push_back(nextToken);
                 tok.Type = STRINGTYPE;
             }
             return tok;
-        } else if (unicodeIsDigit(this->ch) || (this->ch == U'-' && unicodeIsDigit(peekChar()))) {
+        } else if (isDigit(ch) || (ch == '-' && isDigit(peekChar()))) {
             tok.StartCharIndex = prevCharNumber;
             tok.StartUtf8CharIndex = prevUtf8CharNumber;
             tok.Type = INT;
             tok.LineNumber = lineNumber;
-            if (this->ch == U'-') {
+            if (ch == '-') {
                 readChar();
                 tok.Literal = "-" + readNumber();
             } else {
@@ -286,7 +301,7 @@ Token Lexer::NextToken()
             tok.EndUtf8CharIndex = prevUtf8CharNumber;
             return tok;
         }
-        tok = newSingleCharToken(ILLEGAL, this->ch, lineNumber, charNumber, utf8CharNumber);
+        tok = newSingleCharToken(ILLEGAL, ch, lineNumber, charNumber, utf8CharNumber);
         break;
     }
 
@@ -297,13 +312,17 @@ Token Lexer::NextToken()
 Token Lexer::readStringToken()
 {
     Token t;
-    bool isAutoString = false;
     t.StartCharIndex = prevCharNumber;
     t.StartUtf8CharIndex = prevUtf8CharNumber;
     t.LineNumber = lineNumber;
-    std::tie(t.Literal, t.EndLineNumber, t.EndCharIndex, t.EndUtf8CharIndex, isAutoString, t.OriginalLines) = readString();
+    stringLiteral str = readString();
+    t.Literal = str.Literal;
+    t.EndLineNumber = str.EndLineNumber;
+    t.EndCharIndex = str.EndCharIndex;
+    t.EndUtf8CharIndex = str.EndUtf8CharIndex;
+    t.OriginalLines = str.OriginalLines;
     t.Type = STRING;
-    if (isAutoString) {
+    if (str.IsAutoString) {
         t.Type = AUTOSTRING;
     }
     return t;
@@ -311,7 +330,7 @@ Token Lexer::readStringToken()
 
 void Lexer::skipWhitespace()
 {
-    while (ch == U' ' || ch == U'\t' || ch == U'\n' || ch == U'\r') {
+    while (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r') {
         readChar();
     }
 }
@@ -319,7 +338,7 @@ void Lexer::skipWhitespace()
 void Lexer::skipWhitespaceAndComments()
 {
     skipWhitespace();
-    while (ch == U'#' || (ch == U'/' && peekChar() == U'/')) {
+    while (ch == '#' || (ch == '/' && peekChar() == '/')) {
         skipToNextLine();
         skipWhitespace();
     }
@@ -327,17 +346,17 @@ void Lexer::skipWhitespaceAndComments()
 
 void Lexer::skipToNextLine()
 {
-    while (ch != U'\n' && ch != 0) {
+    while (ch != '\n' && ch != 0) {
         readChar();
     }
     readChar();
 }
 
-static Token newSingleCharToken(const Type& tokenType, char32_t ch, int lineNumber, int charNumber, int utf8CharNumber)
+static Token newSingleCharToken(const Type& tokenType, char ch, int lineNumber, int charNumber, int utf8CharNumber)
 {
     Token newToken;
     newToken.Type = tokenType;
-    newToken.Literal = stringFromRune(ch);
+    newToken.Literal = std::string(1, ch);
     newToken.LineNumber = lineNumber;
     newToken.EndLineNumber = lineNumber;
     newToken.StartCharIndex = charNumber - 1;
@@ -350,22 +369,17 @@ static Token newSingleCharToken(const Type& tokenType, char32_t ch, int lineNumb
 std::string Lexer::readIdentifier()
 {
     int start = position;
-    while (isLetter(ch) || (start != position && unicodeIsDigit(ch))) {
+    while ((isLetter(ch) && invisibleCharSize(input, position) == 0) || (start != position && isDigit(ch))) {
         readChar();
     }
     return input.substr(start, position - start);
 }
 
-std::tuple<std::string, int, int, int, bool, std::vector<SourceLinePosition>> Lexer::readString()
+stringLiteral Lexer::readString()
 {
-    std::string sb;
-    int endLine = 0;
-    int endChar = 0;
-    int endUtf8Char = 0;
-    std::vector<SourceLinePosition> linePositions;
+    stringLiteral str;
 
     // Track state for auto-formatting multi-line strings
-    bool isAutoString = false;
     bool newParagraph = true;
 
     // Per-line position tracking
@@ -375,9 +389,9 @@ std::tuple<std::string, int, int, int, bool, std::vector<SourceLinePosition>> Le
     int curEndChar = 0;
     int curEndUtf8Char = 0;
 
-    while (ch == U'"') {
-        if (!sb.empty()) {
-            sb += "\n";
+    while (ch == '"') {
+        if (!str.Literal.empty()) {
+            str.Literal += "\n";
         }
         // Record start of this logical line.
         curLineNum = lineNumber;
@@ -387,53 +401,53 @@ std::tuple<std::string, int, int, int, bool, std::vector<SourceLinePosition>> Le
         curEndChar = curStartChar;
         curEndUtf8Char = curStartUtf8Char;
 
-        while (ch != U'"' && ch != 0) {
-            if (ch == U'\n' || ch == U'\r') {
+        while (ch != '"' && ch != 0) {
+            if (ch == '\n' || ch == '\r') {
                 SourceLinePosition newSourceLinePosition;
                 newSourceLinePosition.Line = curLineNum;
                 newSourceLinePosition.StartChar = curStartChar;
                 newSourceLinePosition.StartUtf8Char = curStartUtf8Char;
                 newSourceLinePosition.EndChar = curEndChar;
                 newSourceLinePosition.EndUtf8Char = curEndUtf8Char;
-                linePositions.push_back(newSourceLinePosition);
+                str.OriginalLines.push_back(newSourceLinePosition);
 
                 // Multi-line string: auto-format with \n, \l, \p
                 // Count newlines to detect paragraph breaks
                 // A blank line (whitespace-only line) counts as a paragraph break
                 int newlineCount = 0;
                 while (true) {
-                    while (ch == U'\n' || ch == U'\r') {
-                        if (ch == U'\n') {
+                    while (ch == '\n' || ch == '\r') {
+                        if (ch == '\n') {
                             newlineCount++;
                         }
                         readChar();
                     }
                     // Skip whitespace (indentation)
-                    while (ch == U' ' || ch == U'\t') {
+                    while (ch == ' ' || ch == '\t') {
                         readChar();
                     }
                     // If we hit another newline after whitespace, continue counting
                     // (this handles blank lines with only whitespace)
-                    if (ch == U'\n' || ch == U'\r') {
+                    if (ch == '\n' || ch == '\r') {
                         continue;
                     }
                     break;
                 }
 
-                if (ch == U'"' || ch == 0) {
+                if (ch == '"' || ch == 0) {
                     break;
                 }
 
                 // Determine what escape sequence to insert
-                isAutoString = true;
+                str.IsAutoString = true;
                 if (newlineCount >= 2) {
-                    sb += "\\p\n";
+                    str.Literal += "\\p\n";
                     newParagraph = true;
                 } else if (newParagraph) {
-                    sb += "\\n\n";
+                    str.Literal += "\\n\n";
                     newParagraph = false;
                 } else {
-                    sb += "\\l\n";
+                    str.Literal += "\\l\n";
                 }
 
                 // Record start of new logical line.
@@ -444,7 +458,7 @@ std::tuple<std::string, int, int, int, bool, std::vector<SourceLinePosition>> Le
                 curEndUtf8Char = curStartUtf8Char;
                 continue;
             }
-            utf8AppendRune(sb, ch);
+            str.Literal += ch;
             curEndChar = charNumber;
             curEndUtf8Char = utf8CharNumber;
             readChar();
@@ -456,33 +470,33 @@ std::tuple<std::string, int, int, int, bool, std::vector<SourceLinePosition>> Le
         newSourceLinePosition.StartUtf8Char = curStartUtf8Char;
         newSourceLinePosition.EndChar = curEndChar;
         newSourceLinePosition.EndUtf8Char = curEndUtf8Char;
-        linePositions.push_back(newSourceLinePosition);
+        str.OriginalLines.push_back(newSourceLinePosition);
 
         readChar();
-        endLine = lineNumber;
-        endChar = prevCharNumber;
-        endUtf8Char = prevUtf8CharNumber;
+        str.EndLineNumber = lineNumber;
+        str.EndCharIndex = prevCharNumber;
+        str.EndUtf8CharIndex = prevUtf8CharNumber;
         skipWhitespaceAndComments();
     }
-    return {sb, endLine, endChar, endUtf8Char, isAutoString, linePositions};
+    return str;
 }
 
 std::string Lexer::readRaw()
 {
-    std::string sb;
     readChar();
-    while (ch != U'`' && ch != 0) {
-        utf8AppendRune(sb, ch);
+    int start = position;
+    while (ch != '`' && ch != 0) {
         readChar();
     }
+    std::string raw = input.substr(start, position - start);
     readChar();
-    return stringsTrimRightFunc(sb, unicodeIsSpace);
+    return stringsTrimRight(raw, " \t\n\v\f\r");
 }
 
 std::string Lexer::readNumber()
 {
     int start = position;
-    while (unicodeIsDigit(ch)) {
+    while (isDigit(ch)) {
         readChar();
     }
     return input.substr(start, position - start);
@@ -497,14 +511,33 @@ std::string Lexer::readHexNumber()
     return input.substr(start, position - start);
 }
 
-static bool isLetter(char32_t ch)
+// Every byte of a non-ASCII character counts as a letter. See also invisibleCharSize.
+static bool isLetter(char ch)
 {
-    return unicodeIsLetter(ch) || ch == U'_';
+    return ('a' <= ch && ch <= 'z') || ('A' <= ch && ch <= 'Z') || ch == '_' || (ch & 0x80) != 0;
 }
 
-static bool isHexDigit(char32_t ch)
+// Returns the size of the character at position if it is a non-ASCII space, a zero-width
+// character or a byte-order mark, and 0 if not. In a name, nobody would see it.
+static int invisibleCharSize(const std::string& input, int position)
 {
-    return (U'0' <= ch && ch <= U'9') || (U'a' <= ch && ch <= U'f') || (U'A' <= ch && ch <= U'F');
+    if ((input[position] & 0xC0) != 0xC0) {
+        return 0;
+    }
+    static const std::string invisibleChars = "\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A"
+        "\u200B\u200C\u200D\u2028\u2029\u202F\u205F\u2060\u3000\uFEFF";
+    int size = (input[position] & 0xE0) == 0xC0 ? 2 : 3;
+    return stringsIndex(invisibleChars, input.substr(position, size)) != -1 ? size : 0;
+}
+
+static bool isDigit(char ch)
+{
+    return '0' <= ch && ch <= '9';
+}
+
+static bool isHexDigit(char ch)
+{
+    return isDigit(ch) || ('a' <= ch && ch <= 'f') || ('A' <= ch && ch <= 'F');
 }
 
 }  // namespace poryscript

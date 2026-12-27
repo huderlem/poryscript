@@ -1,19 +1,28 @@
 #pragma once
 
 #include <string>
-#include <tuple>
 #include <vector>
 
 #include "token.h"
 
 namespace poryscript {
 
+// What readString reads: one or more adjacent quoted strings, joined
+struct stringLiteral {
+    std::string Literal;
+    int EndLineNumber = 0;
+    int EndCharIndex = 0;
+    int EndUtf8CharIndex = 0;
+    bool IsAutoString = false;  // whether a string spans several lines, and so is auto-formatted
+    std::vector<SourceLinePosition> OriginalLines;
+};
+
 // Lexer produces tokens from a Poryscript file
 struct Lexer {
     std::string input;
     int position = 0;                 // current position in input (points to current char)
     int readPosition = 0;             // current byte offset position in input (after current char)
-    char32_t ch = 0;                  // current utf-8 char under examination
+    char ch = 0;                      // current byte under examination
     int lineNumber = 0;               // current line number
     int prevCharNumber = 0;           // char byte position of the previously-consumed character
     int charNumber = 0;               // current char byte position of the current line
@@ -25,7 +34,7 @@ struct Lexer {
     explicit Lexer(const std::string& input);
 
     void readChar();
-    char32_t peekChar() const;
+    char peekChar() const;
 
     // NextToken builds the next token of the Poryscript file
     Token NextToken();
@@ -39,7 +48,7 @@ struct Lexer {
 
     void skipToNextLine();
     std::string readIdentifier();
-    std::tuple<std::string, int, int, int, bool, std::vector<SourceLinePosition>> readString();
+    stringLiteral readString();
     std::string readRaw();
     std::string readNumber();
     std::string readHexNumber();

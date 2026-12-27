@@ -435,28 +435,28 @@ world")";
     CHECK(tok.Literal == expectedLiteral);
 }
 
-// The Go lexer panics on invalid UTF-8, so it has no test for this. The
-// expected messages come from recovering that panic with Go 1.19.13.
+// Go panics when it reads the invalid byte.
 TEST_CASE("InvalidUtf8")
 {
     CHECK_THROWS_WITH_AS(Lexer("\xff"), "Unable to parse invalid UTF-8 character on line 1 and character 0", std::runtime_error);
 
     // The position counts bytes, not characters.
-    Lexer afterMultiByte("é\xff");
-    CHECK_THROWS_WITH_AS(afterMultiByte.NextToken(), "Unable to parse invalid UTF-8 character on line 1 and character 2", std::runtime_error);
+    CHECK_THROWS_WITH_AS(Lexer("é\xff"), "Unable to parse invalid UTF-8 character on line 1 and character 2", std::runtime_error);
+    CHECK_THROWS_WITH_AS(Lexer("ab\nc\xff"), "Unable to parse invalid UTF-8 character on line 2 and character 1", std::runtime_error);
 
     // A valid U+FFFD is rejected too.
     CHECK_THROWS_WITH_AS(Lexer("\uFFFD"), "Unable to parse invalid UTF-8 character on line 1 and character 0", std::runtime_error);
 
-    // After a newline, the error still has the position on the previous line.
-    Lexer afterNewline("ab\n\xff");
-    CHECK(afterNewline.NextToken().Literal == "ab");
-    CHECK_THROWS_WITH_AS(afterNewline.NextToken(), "Unable to parse invalid UTF-8 character on line 1 and character 3", std::runtime_error);
+    // A cut-off character
+    CHECK_THROWS_WITH_AS(Lexer("a\xe6\x97"), "Unable to parse invalid UTF-8 character on line 1 and character 1", std::runtime_error);
+}
 
-    // Peeking at an invalid byte gives 0. Only reading the byte throws.
-    Lexer peeked("=\xff");
-    CHECK(peeked.peekChar() == U'\0');
-    CHECK_THROWS_WITH_AS(peeked.NextToken(), "Unable to parse invalid UTF-8 character on line 1 and character 1", std::runtime_error);
+// The whole input is checked first. Go only finds an invalid byte when it gets there,
+// so it can report an earlier syntax error instead, or stop at a NUL byte.
+TEST_CASE("InvalidUtf8 comes first")
+{
+    CHECK_THROWS_WITH_AS(Lexer("script {\n}\nscript B {\n}\n\xff"), "Unable to parse invalid UTF-8 character on line 5 and character 0", std::runtime_error);
+    CHECK_THROWS_WITH_AS(Lexer(std::string("a\0\xff", 3)), "Unable to parse invalid UTF-8 character on line 1 and character 2", std::runtime_error);
 }
 
 // Nothing in the Go tests checks OriginalLines. The expected values come from
@@ -635,14 +635,6 @@ TEST_CASE("TokenPositions")
             {EOF_TOKEN, "", 3, 1, 1, 3, 1, 1},
             {EOF_TOKEN, "", 3, 1, 1, 3, 1, 1},
         }},
-        {"non-ASCII digits", "٣ -٣ 0٣ a٣", {
-            {INT, "٣", 1, 0, 0, 1, 2, 1},
-            {INT, "-٣", 1, 3, 2, 1, 6, 4},
-            {INT, "0٣", 1, 7, 5, 1, 10, 7},
-            {IDENT, "a٣", 1, 11, 8, 1, 14, 10},
-            {EOF_TOKEN, "", 1, 14, 10, 1, 14, 10},
-            {EOF_TOKEN, "", 1, 14, 10, 1, 14, 10},
-        }},
         {"minus without digit", "é - 5 -a", {
             {IDENT, "é", 1, 0, 0, 1, 2, 1},
             {ILLEGAL, "-", 1, 3, 2, 1, 4, 3},
@@ -652,11 +644,11 @@ TEST_CASE("TokenPositions")
             {EOF_TOKEN, "", 1, 9, 8, 1, 9, 8},
             {EOF_TOKEN, "", 1, 9, 8, 1, 9, 8},
         }},
-        {"raw string right-trim", "` a \t\r\n\u00a0\u2003`b", {
-            {RAWSTRING, " a", 1, 0, 0, 2, 6, 3},
-            {IDENT, "b", 2, 6, 3, 2, 7, 4},
-            {EOF_TOKEN, "", 2, 7, 4, 2, 7, 4},
-            {EOF_TOKEN, "", 2, 7, 4, 2, 7, 4},
+        {"raw string right-trim", "` a \t\r\n\v\f`b", {
+            {RAWSTRING, " a", 1, 0, 0, 2, 3, 3},
+            {IDENT, "b", 2, 3, 3, 2, 4, 4},
+            {EOF_TOKEN, "", 2, 4, 4, 2, 4, 4},
+            {EOF_TOKEN, "", 2, 4, 4, 2, 4, 4},
         }},
     });
 }
@@ -706,14 +698,87 @@ TEST_CASE("DeliberateOddities")
             {EOF_TOKEN, "", 1, 7, 7, 1, 7, 7},
             {EOF_TOKEN, "", 1, 7, 7, 1, 7, 7},
         }},
-        {"illegal multi-byte char", "é 😀 b", {
+    });
+}
+
+// Go only allows Unicode letters and digits in an identifier, takes any Unicode digit as a
+// number, and trims any Unicode space from the end of a raw string.
+TEST_CASE("NonAsciiCharacters")
+{
+    checkTokens({
+        {"symbols", "é 😀 b♀=1", {
             {IDENT, "é", 1, 0, 0, 1, 2, 1},
-            {ILLEGAL, "😀", 1, 6, 2, 1, 7, 3},
-            {IDENT, "b", 1, 8, 4, 1, 9, 5},
-            {EOF_TOKEN, "", 1, 9, 5, 1, 9, 5},
-            {EOF_TOKEN, "", 1, 9, 5, 1, 9, 5},
+            {IDENT, "😀", 1, 3, 2, 1, 7, 3},
+            {IDENT, "b♀", 1, 8, 4, 1, 12, 6},
+            {ASSIGN, "=", 1, 12, 6, 1, 13, 7},
+            {INT, "1", 1, 13, 7, 1, 14, 8},
+            {EOF_TOKEN, "", 1, 14, 8, 1, 14, 8},
+        }},
+        {"symbol before a string", "😀\"é\"", {
+            {STRINGTYPE, "😀", 1, 0, 0, 1, 4, 1},
+            {STRING, "é", 1, 4, 1, 1, 8, 4},
+            {EOF_TOKEN, "", 1, 8, 4, 1, 8, 4},
+        }},
+        {"digits", "٣ -٣ 0٣ a٣", {
+            {IDENT, "٣", 1, 0, 0, 1, 2, 1},
+            {ILLEGAL, "-", 1, 3, 2, 1, 4, 3},
+            {IDENT, "٣", 1, 4, 3, 1, 6, 4},
+            {INT, "0", 1, 7, 5, 1, 8, 6},
+            {IDENT, "٣", 1, 8, 6, 1, 10, 7},
+            {IDENT, "a٣", 1, 11, 8, 1, 14, 10},
+            {EOF_TOKEN, "", 1, 14, 10, 1, 14, 10},
+        }},
+        {"space at the end of a raw string", "`é\u2003 `", {
+            {RAWSTRING, "é\u2003", 1, 0, 0, 1, 8, 5},
+            {EOF_TOKEN, "", 1, 8, 5, 1, 8, 5},
         }},
     });
+}
+
+// As in Go, these are never part of an identifier, but Go gives them the wrong
+// StartCharIndex.
+TEST_CASE("InvisibleCharacters")
+{
+    checkTokens({
+        {"at the start of a statement", "é\n\u00a0lock\n\u3000\u200block", {
+            {IDENT, "é", 1, 0, 0, 1, 2, 1},
+            {ILLEGAL, "\u00a0", 2, 0, 0, 2, 2, 1},
+            {IDENT, "lock", 2, 2, 1, 2, 6, 5},
+            {ILLEGAL, "\u3000", 3, 0, 0, 3, 3, 1},
+            {ILLEGAL, "\u200b", 3, 3, 1, 3, 6, 2},
+            {IDENT, "lock", 3, 6, 2, 3, 10, 6},
+            {EOF_TOKEN, "", 3, 10, 6, 3, 10, 6},
+        }},
+        {"after an identifier", "é♀\u0085\nend\u2028b1\u00a0", {
+            {IDENT, "é♀", 1, 0, 0, 1, 5, 2},
+            {ILLEGAL, "\u0085", 1, 5, 2, 1, 7, 3},
+            {IDENT, "end", 2, 0, 0, 2, 3, 3},
+            {ILLEGAL, "\u2028", 2, 3, 3, 2, 6, 4},
+            {IDENT, "b1", 2, 6, 4, 2, 8, 6},
+            {ILLEGAL, "\u00a0", 2, 8, 6, 2, 10, 7},
+            {EOF_TOKEN, "", 2, 10, 7, 2, 10, 7},
+        }},
+        {"before a string", "ascii\u2060\"\u00a0\"", {
+            {IDENT, "ascii", 1, 0, 0, 1, 5, 5},
+            {ILLEGAL, "\u2060", 1, 5, 5, 1, 8, 6},
+            {STRING, "\u00a0", 1, 8, 6, 1, 12, 9},
+            {EOF_TOKEN, "", 1, 12, 9, 1, 12, 9},
+        }},
+    });
+
+    for (const std::string& ch : std::vector<std::string>{"\u0085", "\u00a0", "\u1680", "\u2000", "\u200a", "\u200b", "\u200d", "\u2028", "\u2029", "\u202f", "\u205f", "\u2060", "\u3000", "\ufeff"}) {
+        CAPTURE(ch);
+        Token tok = Lexer(ch + "a").NextToken();
+        CHECK(tok.Type == ILLEGAL);
+        CHECK(tok.Literal == ch);
+    }
+    // Their neighbours, and characters that share bytes with them
+    for (const std::string& ch : std::vector<std::string>{"¡", "\u200e", "\u2010", "\u2027", "\u2030", "\u205e", "\u2061", "、", "\ufefe", "‰", "〠", "😀"}) {
+        CAPTURE(ch);
+        Token tok = Lexer("a" + ch + "b").NextToken();
+        CHECK(tok.Type == IDENT);
+        CHECK(tok.Literal == "a" + ch + "b");
+    }
 }
 
 }  // namespace poryscript
