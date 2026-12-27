@@ -339,7 +339,7 @@ Go server to `build/poryscript-pls-go`.
 `src/lsp_*.h`/`.cpp` and `src/lspext_partial.h` hold the part of Go's `lsp` package
 that the server uses, 60 structs with JSON. "JSON in pls" in STYLE.md says how they are read
 and written. This unit added `jsonParse`, `jsonMarshal`, `jsonStructDecoder` and a few
-smaller JSON functions to goutil, so pls needs that commit in its submodule.
+smaller JSON functions to goutil. They are now in pls's `src/plsutil` (W2).
 
 - **Left out**, because nothing uses it: the types of requests the server doesn't
   handle (hover, references, symbols, rename, formatting, code lens, messages,
@@ -414,8 +414,8 @@ Harmless Go oddities, kept: the `initialize` result contains `"id":0` and
 
 `src/parse_*.h`/`.cpp` hold Go's `parse` package. Nothing in it uses poryscript's lexer
 or parser: everything is matched against text. This unit added `stringsTrimSpace`,
-`bufioScanLines`, `regexpIsWord`, `regexpSkipWord` and `regexpSkipSpace` to goutil, so
-pls needs that commit in its submodule.
+`bufioScanLines`, `regexpIsWord`, `regexpSkipWord` and `regexpSkipSpace` to goutil. They
+are now in pls's `src/plsutil` (W2).
 
 ### Regexes
 
@@ -643,7 +643,7 @@ the message, but a parsed one can need about 33 bytes for each byte of its text.
 
 `src/config.*`, `src/server.*`, `src/server_cache.cpp`, `src/server_diagnostics.*` and
 `src/server_codeaction.*`. "The server in pls" in STYLE.md has the rules. This unit added
-`urlQueryUnescape` to goutil, so pls needs that commit in its submodule.
+`urlQueryUnescape` to goutil. It is now in pls's `src/plsutil` (W2).
 
 **Checks.** `make check` in pls has the unit tests and the session tests ("Session tests" above).
 `/tmp/claude-1000/s/039245652374/scratchpad/u57`, which a reboot can clear, also has:
@@ -958,7 +958,7 @@ All with the released extension 3.2.0.
   For duplicate keys, Go merges objects, reuses array elements, and keeps an
   earlier string, number or boolean when a later value is `null`; json11 keeps
   one value only. Go replaces lone surrogates and invalid UTF-8 in strings with
-  U+FFFD; json11 keeps the bytes. goutil's `jsonParse`, which pls uses, does what Go does.
+  U+FFFD; json11 keeps the bytes. pls's `jsonParse` does what Go does.
   `tests/json11_test.cpp` records the behaviour the port relies on.
 - **JSON in pls** (unit 5.2). What is left of the differences above, none of which a
   known editor triggers:
@@ -1314,8 +1314,8 @@ The port followed "port, don't redesign", so the C++ still reads like Go. The ow
 | # | Wart | Size | What C++ written first would do | Status |
 |---|---|---|---|---|
 | W1 | Unicode tables (`src/unicode_tables.cpp`), only there so five lexer checks match Go's `unicode.IsLetter`, `IsDigit`, `IsSpace` | 700 lines | ASCII digits and whitespace; any non-ASCII character is an identifier letter, except a few invisible ones | done, with W7 |
-| W2 | `goutil` carries code only pls uses (JSON decoding, URL unescape, line scanning), with its tests | about 27 functions | Move it to pls. Reverses the unit 5.1 decision | open |
-| W3 | A clone of Go's `flag` package, with flags as `shared_ptr` | part of `goutil.cpp` | A short argument loop in `main.cpp`. Usage and error text would no longer match Go's | open |
+| W2 | `goutil` carries code only pls uses (JSON decoding, URL unescape, line scanning), with its tests | about 27 functions | Move it to pls. Reverses the unit 5.1 decision | done; see below |
+| W3 | A clone of Go's `flag` package, with flags as `shared_ptr` | part of `goutil.cpp` | A short argument loop in `main.cpp`. Usage and error text would no longer match Go's | won't do (owner, 2026-12-27): the flag parser stays the same |
 | W4 | Two error styles: Go's `(value, err)` as `std::tuple<T, std::string>`, next to exceptions for parse errors | 122 tuple mentions, 133 throws | One style | open |
 | W5 | `fmtSprintf` with `.c_str()` on every argument | 160 call sites | Concatenation or a small typed formatter | open |
 | W6 | AST type switches through `dynamic_cast`; `shared_ptr` where Go shared pointers | 22 casts, 53 `shared_ptr` mentions | `std::variant` or virtual methods, single ownership. The largest redesign | open, probably leave |
@@ -1323,7 +1323,7 @@ The port followed "port, don't redesign", so the C++ still reads like Go. The ow
 | W8 | Go-emulating wrappers around `std::regex`, and Go-identical OS and number error text | part of `goutil.cpp` | `std::regex` directly, plain messages. Error text changes | open |
 | W9 | Go naming and layout: capitalised exports, all-public structs, `this->` in the lexer, `int` sizes with casts | everywhere | C++ conventions. Pure churn | open, probably leave |
 
-Suggested order: W1 with W7, then W2 and W3, then W4 and W5. A full file-by-file read has not been done and may add to the list.
+Suggested order: W1 with W7, then W2, then W4 and W5. A full file-by-file read has not been done and may add to the list.
 The measured speed gap to Go (see "After the rewrite") has not been profiled; W5 is a likely contributor.
 
 **W1 with W7** (2026-12-27). The lexer reads bytes, and its constructor checks once that the input is valid UTF-8. That check stays because passing
@@ -1350,6 +1350,12 @@ and fail with a confusing error. The tables were also used outside the lexer, by
 Old and new gave the same output, errors and exit codes in 46,737 runs over the real-project corpus, and the same tokens for its 9,347 files. On 180,000
 generated scripts every difference was one of the first three above. Lexing the whole corpus is about 1.7 times as fast (140 to 240 MB/s), but compiling
 takes only about 4% less time for a 17 KB script (2.14 to 2.05 ms) and 13% less for a 1.2 MB one (47 to 41 ms).
+
+**W2** (2026-12-27). The helpers that only pls uses are in its `src/plsutil.h`/`.cpp`, tested by `tests/plsutil_test.cpp`: `stringsTrimSpace`,
+`bufioScanLines`, `urlQueryUnescape`, `regexpIsWord`, `regexpSkipWord`, `regexpSkipSpace`, `jsonParse`, `jsonMarshal`, `jsonSetOmitEmpty`,
+`jsonNullable`, the `jsonUnmarshal...` functions and `jsonStructDecoder`. goutil keeps only what poryscript's `src/` uses; pls uses some of that too
+(`fmtSprintf`, `jsonField`). No helper was left without a user. pls's sources with `plsutil` need the poryscript commit of W2 or a later one in the
+submodule, because an older goutil defines the same functions.
 
 ## Not yet verified
 
@@ -1479,3 +1485,5 @@ From unit 7.1. Each has a recommendation; nothing here has been decided.
 | 2026-12-27 | The rewrite stays on the `cpp-rewrite` branches for the time being; nothing is merged or released until the owner has seen whether the community takes it up. The open decisions of unit 7.1 wait for that. |
 | 2026-12-27 | After the port, the C++ gets a cleanup of what only exists because it was ported from Go ("Warts"). First: drop the Unicode tables and make the lexer work on bytes (W1, W7). |
 | 2026-12-27 | W1: any non-ASCII character is an identifier letter, except a short fixed list of invisible ones (the non-ASCII spaces, U+200B to U+200D, U+2060, U+FEFF), which stay ILLEGAL tokens as in Go, and so compile errors except in command arguments, because in a name nobody would see them. Decided by the owner. |
+| 2026-12-27 | W2: Go standard-library helpers that only pls uses go in pls's own `src/plsutil`, with their tests. This replaces the 2026-12-26 decision to keep them in poryscript's `src/goutil`. |
+| 2026-12-27 | W3: won't do. The flag parser, a clone of Go's `flag` package in goutil, stays the same in both tools. Decided by the owner. |

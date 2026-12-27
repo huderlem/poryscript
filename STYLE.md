@@ -19,9 +19,9 @@ This is how the C++ port of Poryscript is written. The port should read like the
 
 ## Files
 
-- Each Go file becomes one header and one source in `src/`, with the same base name: `token`, `lexer`, `ast`, `parse_error`, `parser`, `formattext`, `emitter`, `chunk`, `branch`, `refactor`, `main` (no header). Go standard-library helpers live in `src/goutil.h`/`.cpp`.
+- Each Go file becomes one header and one source in `src/`, with the same base name: `token`, `lexer`, `ast`, `parse_error`, `parser`, `formattext`, `emitter`, `chunk`, `branch`, `refactor`, `main` (no header). Go standard-library helpers live in `src/goutil.h`/`.cpp`, except those that only pls uses, which are in its own `src/plsutil.h`/`.cpp`.
 - `src/poryscript.manifest`, embedded in the Windows tool through `src/poryscript.rc`, makes Windows pass arguments and file names as UTF-8, so the code never converts them. The test runner doesn't embed it. Windows versions before 10 1903 ignore it.
-- A header holds struct definitions, function declarations and constants. Every function body goes in the `.cpp`, even one-liners like `TokenLiteral()`. The only exceptions are `virtual ~Statement() = default;` and the other `= default` virtual destructors, and goutil's few JSON templates, which the compiler needs to see.
+- A header holds struct definitions, function declarations and constants. Every function body goes in the `.cpp`, even one-liners like `TokenLiteral()`. The only exceptions are `virtual ~Statement() = default;` and the other `= default` virtual destructors, and the few JSON templates of pls's `plsutil.h`, which the compiler needs to see.
 - Header structs follow Go's order, except that a type used by value, or as a smart pointer's or container's element, moves up above its first user (`BlockStatement` and `Identifier` above `ScriptStatement`). So does a `using` alias for a function type that a declaration in the header uses; if the alias needs a type defined below it, forward-declare that type just above it (`struct Parser;` above `poryswitchListValueParser`). Types that move above the same user keep Go's order among themselves.
 - Definitions in a `.cpp` follow the Go file's order, so diffs line up. After the includes, each `.cpp` declares all of its `static` functions, in definition order.
 - An unexported (camelCase) Go function is `static` in its `.cpp`. If another file or a test calls it, it is declared instead at the bottom of the header, under `// Internal to the <package> package.`
@@ -52,7 +52,7 @@ this->returnID = newChunk->id;
 
 - Carry over every Go comment verbatim, and add none. Most Go functions have no doc comment, and inventing them is how a port turns into slop.
 - A Go doc comment goes on the header declaration. For a `static` function, it goes on the definition in the `.cpp`. An override carries the comment Go has on that method, or none.
-- The only added comments are the ones this guide prescribes: the internal-section marker, `FromJson` doc lines, notes about recorded divergences, the doc comments in `goutil.h`/`.cpp`, which name the Go function matched and any limit, the comments of pls's `jsonrpc2` (see "poryscript-pls"), and test comments that record where expected values came from (such as the Go version) or why a case exists.
+- The only added comments are the ones this guide prescribes: the internal-section marker, `FromJson` doc lines, notes about recorded divergences, the doc comments in `goutil.h`/`.cpp` and pls's `plsutil.h`/`.cpp`, which name the Go function matched and any limit, the comments of pls's `jsonrpc2` (see "poryscript-pls"), and test comments that record where expected values came from (such as the Go version) or why a case exists.
 - A bug that Go 3.6 (or the Go poryscript-pls) has and the C++ fixes (unit 2.3 and later) gets one comment line at each fix site, starting with `Go` and saying what Go does there: `// Go accepts any token here.` Change the ported code as little as possible around it. A function or type the fix needs that Go doesn't have sits just above its first user and has one doc comment, as a Go function would; the reasons behind its code go in that comment, not inside it. A corrected typo in a message gets no comment.
 
 ## Formatting
@@ -274,12 +274,12 @@ The lexer no longer follows Go's: it works on bytes, not runes. The constructor 
 
 ## Go standard library
 
-`src/goutil.h` holds the standard-library functions the Go code uses, named `<package><Function>` (`stringsSplit`, `utf8DecodeRuneInString`, `fmtSprintf`). Each is documented as matching its Go namesake, edge cases included, and is tested in `tests/goutil_test.cpp`. Add one only when there is no std one-liner.
+`src/goutil.h` holds the standard-library functions the Go code uses, named `<package><Function>` (`stringsSplit`, `utf8DecodeRuneInString`, `fmtSprintf`). Each is documented as matching its Go namesake, edge cases included, and is tested in `tests/goutil_test.cpp`. Add one only when there is no std one-liner and poryscript's own `src/` uses it; one that only pls needs goes in pls (see "Helpers in pls").
 
 | Go | C++ |
 |---|---|
 | `fmt.Sprintf`, `fmt.Errorf` | `fmtSprintf(format, ...)`, a printf-style function marked `__attribute__((format(printf, 1, 2)))`. Copy Go's format string verbatim, so user-visible messages can be grepped in both codebases. Only the typos listed in the CHANGELOG of 4.0.0 are corrected. Pass strings as `.c_str()`; `-Werror=format` rejects a `std::string`. Go's `%v` on an int is `%d`. For `%s` on a slice, or `%q`, build the text Go would print. The only `%q`, in `chunk.renderStatements`, is written `\"%s\"` without escaping, because its argument is a token literal and the parser never produces a statement that reaches it. A `.c_str()` argument is cut off at its first NUL byte, which Go would print. |
-| `strings.Split`, `SplitN`, `Join`, `Index`, `ReplaceAll`, `HasSuffix`, `ContainsAny`, `TrimLeft`, `TrimRight`, `TrimSpace` | `stringsSplit` and so on. `stringsIndex` returns -1 on a miss, like Go. `stringsTrimSpace` only trims ASCII whitespace, unlike Go. |
+| `strings.Split`, `SplitN`, `Join`, `Index`, `ReplaceAll`, `HasSuffix`, `ContainsAny`, `TrimLeft`, `TrimRight` | `stringsSplit` and so on. `stringsIndex` returns -1 on a miss, like Go. |
 | `strings.Repeat(" ", n)`, `sort.Ints` | `std::string(n, ' ')`, `std::sort`. For a negative `n`, Go panics and `std::string` throws a `std::length_error`. |
 | `utf8.DecodeRuneInString`, `RuneCountInString`, `RuneError`, `sb.WriteRune`, `string(r)` | `utf8DecodeRuneInString(s, offset)` returning `std::tuple<char32_t, int>`, `utf8RuneCountInString`, `utf8RuneError`, `utf8AppendRune(sb, r)`, `stringFromRune(r)` |
 | `strconv.ParseInt(s, 0, 64)` | `strconvParseInt(s)` returning `std::tuple<int64_t, std::string>`, with Go's base prefixes and error text. The one difference is an unprintable non-ASCII character in `s`, which Go escapes in the error; an INT token can't contain one. Where Go discards the error, write `std::tie(num, std::ignore) = ...`. |
@@ -287,9 +287,7 @@ The lexer no longer follows Go's: it works on bytes, not runes. The constructor 
 | `json.Unmarshal` into a tagged struct | `json11::Json::parse`, then a hand-written `std::tuple<T, std::string> <Type>FromJson(const json11::Json& json)` next to the struct. It is PascalCase and declared in the header if used outside its file (`CommandConfigFromJson`). It looks up each tag name exactly, then ASCII case-insensitively (Go's rule) through goutil's `jsonField`. It returns an error when a field has the wrong JSON type, or a number isn't an integer or doesn't fit in an `int`; check `number_value()` before calling `int_value()`, which silently truncates and is undefined for a value out of range. A `null` field is left at its zero value, as in Go. As Go does, it records the first error and still fills in the other fields; goutil's `jsonCheckType` and `jsonInt` do the type checks that way. Recorded divergences: json11 can't tell `1.0` or `1e2` from an integer (Go rejects them), and JSON error texts differ from Go's. `tests/json11_test.cpp` records the json11 behaviour this relies on. |
 | `ioutil.ReadFile`, `ioutil.ReadAll`, `os.Create` | goutil's `ioutilReadFile(filename)` and `ioutilReadAll(f, name)`, and `std::fopen(filepath.c_str(), "w+b")`, which opens a file with the same flags as Go. Not `std::ifstream`/`std::ofstream`: they don't promise to set `errno`, and `bytes << file.rdbuf()` reads a directory as an empty file without reporting an error. Always open in binary mode. On `_WIN32`, `main` sets stdin, stdout and stderr to binary. |
 | `err.Error()` of an `*os.PathError` | `osPathError(op, path)`, called before anything else can change `errno`. The text matches Go's on Linux for every error poryscript is likely to meet, but it comes from the C library, so a few differ (`ESTALE` is `stale NFS file handle` in Go and `stale file handle` in glibc). On Windows, most differ. |
-| `uri, _ = url.QueryUnescape(uri)` | `uri = urlQueryUnescape(uri);`. It returns only the string, which is empty if there is an error, because pls always ignores the error. |
 | `flag` | goutil's `flagFlagSet`, declared as a local named `flag`, so that `flag.Bool("h", false, "...")` reads as in Go. The pointers it returns are `std::shared_ptr`. `flag.Var` with a `Set` method becomes `Func` with a lambda that calls it; the `String` method is dropped, because Go only uses it for the default value. `Parse` and `Usage` return text instead of printing it, and `parseOptions` prints it and exits, so that both can be tested. |
-| `scanner := bufio.NewScanner(strings.NewReader(content))`, then `for scanner.Scan() {` with `scanner.Text()` | `for (const std::string& text : bufioScanLines(content)) {`, with `text`. It keeps Go's limit of 65,535 bytes for a line, after which Go stops reading. |
 | `fmt.Print`, `log.Printf` | `std::cout << output`, `std::cerr << fmtSprintf(...)` |
 
 ## Tests
@@ -361,11 +359,23 @@ if (jsonrpc2::error err = connection->Call("poryscript/readfs", uri, content)) {
 - Go loops over maps in a random order, and C++ in the order of the keys. Where several entries have the same name, so that the order decides which one the user gets, a comment says which one C++ takes.
 - `getCommandsInFile` returns a pointer to the map in `cachedCommands`, where `nullptr` is Go's nil map, and the map from `getCommands` holds pointers to the commands in it. `getScriptWarnings` calls `getCommands` once for each command in a script, and a copy made it 2.5 times slower than Go. The pointers are valid until the caches are cleared or a file's commands are loaded again, so never hold them across another `getCommands`, or, like every reference into the caches, across `Conn::handleRequests`. `getCommands` itself loads all of the files before it takes any pointer. The other `get...InFile` functions return copies.
 
+### Helpers in pls
+
+`src/plsutil.h`/`.cpp` hold the Go standard-library helpers that only pls uses, and `tests/plsutil_test.cpp` tests them. The rules of "Go standard library" apply. Like goutil, they are in plain `namespace poryscript`, so every package calls them without a prefix. A helper that poryscript itself uses stays in goutil, and pls takes it from there. A file includes the header of each that it uses.
+
+| Go | C++ |
+|---|---|
+| `strings.TrimSpace` | `stringsTrimSpace`. It only trims ASCII whitespace, unlike Go. |
+| `uri, _ = url.QueryUnescape(uri)` | `uri = urlQueryUnescape(uri);`. It returns only the string, which is empty if there is an error, because pls always ignores the error. |
+| `scanner := bufio.NewScanner(strings.NewReader(content))`, then `for scanner.Scan() {` with `scanner.Text()` | `for (const std::string& text : bufioScanLines(content)) {`, with `text`. It keeps Go's limit of 65,535 bytes for a line, after which Go stops reading. |
+
+The regex and JSON helpers are described below.
+
 ### Regexes in pls
 
 - A regex written in the Go code is ported as a hand-written scan, never as a `std::regex`. All of them can match text of any length from the user's project, which overflows the stack in libstdc++, and a crash takes the whole server down. The scans are short because none needs backtracking, apart from one fallback in `findMovementActions`, which tries the pattern again without its optional group.
 - A scan is its own function, just above its first user, named `find<What>`. It returns what Go's `FindAllStringSubmatch` or `FindAllStringSubmatchIndex` does, up to the last group its caller uses (`findLabels` leaves out the scope), so the Go loop over the matches is ported unchanged. Its only comment is `// Go matches <pattern> here`, with the reason in the first one, and `See <that function>.` in the others that can refer to it. It goes where a doc comment would: in the header for `findDefinitions`, which two files use.
-- `\w*` and `\s*` are goutil's `regexpSkipWord` and `regexpSkipSpace`, and `\w` alone is `regexpIsWord`. They match ASCII only, as Go's do. `\b` before a word is a check that the character before it is not `regexpIsWord`.
+- `\w*` and `\s*` are plsutil's `regexpSkipWord` and `regexpSkipSpace`, and `\w` alone is `regexpIsWord`. They match ASCII only, as Go's do. `\b` before a word is a check that the character before it is not `regexpIsWord`.
 - The one regex that comes from the user's settings, in `ParseMiscTokens`, is a `std::regex`, and lines over 1,000 bytes are skipped. That makes a stack overflow unlikely, not impossible; see "Parsing (unit 5.3)" in REWRITE.md.
 
 ### JSON in pls
@@ -383,7 +393,7 @@ jsonSetOmitEmpty(object, "resolveProvider", ResolveProvider);
 jsonSetOmitEmpty(object, "triggerCharacters", TriggerCharacters);
 ```
 
-- Text becomes JSON through goutil's `jsonParse` and `jsonMarshal`, never `json11::Json::parse` and `dump()`, which treat invalid UTF-8 and lone surrogates differently from Go.
+- Text becomes JSON through plsutil's `jsonParse` and `jsonMarshal`, never `json11::Json::parse` and `dump()`, which treat invalid UTF-8 and lone surrogates differently from Go.
 - `FromJson` declares `std::string err;` and a `jsonStructDecoder d(json, "lsp.Range", err);`, then has one line for each field, in Go's order. Give the field's Go type where the C++ type doesn't show it: `d.String("uri", "lsp.DocumentURI")`. The editor sees the error text, so it is Go's.
 
 | Go field | C++ field | Decode | Encode |
@@ -401,7 +411,7 @@ jsonSetOmitEmpty(object, "triggerCharacters", TriggerCharacters);
 | slice or map without `omitempty`, or inside another one, in a struct that the server encodes | `std::optional<std::vector<T>>`: `nullopt` is nil and written as `null`, an empty one as `[]` | assign it only if `!d.Interface("arguments").is_null()` | `object["signatures"] = jsonNullable(Signatures);` |
 | the same, in a struct that the server only decodes | `std::vector<T>` | `d.Slice` | |
 
-- A value that is not a struct is decoded with goutil's `jsonUnmarshal` functions, which give Go's error texts. `Conn::Call` does it for strings and slices of strings. The reply to `workspace/configuration` (Go's `result := &[]PoryscriptSettings{}`) is a `json11::Json`, followed by `auto [settings, err] = jsonUnmarshalSlice(result, "[]config.PoryscriptSettings", PoryscriptSettingsFromJson);`.
+- A value that is not a struct is decoded with plsutil's `jsonUnmarshal` functions, which give Go's error texts. `Conn::Call` does it for strings and slices of strings. The reply to `workspace/configuration` (Go's `result := &[]PoryscriptSettings{}`) is a `json11::Json`, followed by `auto [settings, err] = jsonUnmarshalSlice(result, "[]config.PoryscriptSettings", PoryscriptSettingsFromJson);`.
 
   Go decodes the rest of a slice after an element with an error, and the caller's variable keeps all of it. `onInitialized` relies on that: it logs the error and still loops over the file names, with `""` for the bad one. So these functions, and `Call`, give the values along with the error, and a function that passes them on must not return an empty slice in their place. A caller that returns on an error in Go (`fetchFileSettings`) does so in C++ too.
 - So where Go writes `Diagnostics: []lsp.Diagnostic{}`, C++ has to set the field too (`Diagnostics.emplace();`), and where Go leaves the field out, so does C++. A handler that returns a nil slice in Go has to return `null`.
