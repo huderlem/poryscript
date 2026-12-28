@@ -38,7 +38,7 @@ struct impData {
     std::vector<impText> texts;
     std::vector<impMovement> movements;
 
-    void add(const impData& other);
+    void add(impData&& other);
 };
 
 // textValue is the text of a string or a format() operator, and its string type.
@@ -118,11 +118,11 @@ struct Parser {
     void popContinueStack();
     const Statement* peekContinueStack() const;
     void nextToken();
-    bool peekTokenIs(const Type& expectedType) const;
-    bool peek2TokenIs(const Type& expectedType) const;
-    bool peek3TokenIs(const Type& expectedType) const;
-    bool peek4TokenIs(const Type& expectedType) const;
-    std::optional<ParseError> expectPeek(const Type& expectedType);
+    bool peekTokenIs(Type expectedType) const;
+    bool peek2TokenIs(Type expectedType) const;
+    bool peek3TokenIs(Type expectedType) const;
+    bool peek4TokenIs(Type expectedType) const;
+    std::optional<ParseError> expectPeek(Type expectedType);
     std::tuple<std::optional<std::string>, std::unique_ptr<CommandStatement>, impData> expectPeekVarOrAutoVar(const std::string& scriptName);
     bool peekTokenIsAutoVar() const;
 
@@ -133,7 +133,7 @@ struct Parser {
     void addImplicitData(const impData& implicitData);
     void addImplicitTexts(const std::vector<impText>& texts);
     void addImplicitMovements(const std::vector<impMovement>& movements);
-    Type parseScopeModifier(const Type& defaultScope);
+    Type parseScopeModifier(Type defaultScope);
     std::tuple<std::unique_ptr<ScriptStatement>, impData> parseScriptStatement();
     std::tuple<std::unique_ptr<BlockStatement>, impData> parseBlockStatement(const std::string& scriptName, const Token& startToken);
     std::tuple<std::shared_ptr<BlockStatement>, impData> parseSwitchBlockStatement(const std::string& scriptName, const Token& startToken);

@@ -2,6 +2,7 @@
 
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "goutil.h"
@@ -10,7 +11,7 @@
 namespace poryscript {
 
 static void checkUtf8(const std::string& input);
-static Token newSingleCharToken(const Type& tokenType, char ch, int lineNumber, int charNumber, int utf8CharNumber);
+static Token newSingleCharToken(Type tokenType, char ch, int lineNumber, int charNumber, int utf8CharNumber);
 static bool isLetter(char ch);
 static int invisibleCharSize(const std::string& input, int position);
 static bool isDigit(char ch);
@@ -81,7 +82,7 @@ Token Lexer::NextToken()
     // Tokens can be queued if there are tokens that rely
     // ok look-ahead functionality to determine their type.
     if (!queuedTokens.empty()) {
-        tok = queuedTokens[0];
+        tok = std::move(queuedTokens[0]);
         queuedTokens.erase(queuedTokens.begin());
         return tok;
     }
@@ -279,8 +280,7 @@ Token Lexer::NextToken()
             // STRING token, then this is a STRINGTYPE token, instead
             // of an IDENT.
             if (ch == '"') {
-                Token nextToken = readStringToken();
-                queuedTokens.push_back(nextToken);
+                queuedTokens.push_back(readStringToken());
                 tok.Type = STRINGTYPE;
             }
             return tok;
@@ -315,11 +315,11 @@ Token Lexer::readStringToken()
     t.StartUtf8CharIndex = prevUtf8CharNumber;
     t.LineNumber = lineNumber;
     stringLiteral str = readString();
-    t.Literal = str.Literal;
+    t.Literal = std::move(str.Literal);
     t.EndLineNumber = str.EndLineNumber;
     t.EndCharIndex = str.EndCharIndex;
     t.EndUtf8CharIndex = str.EndUtf8CharIndex;
-    t.OriginalLines = str.OriginalLines;
+    t.OriginalLines = std::move(str.OriginalLines);
     t.Type = STRING;
     if (str.IsAutoString) {
         t.Type = AUTOSTRING;
@@ -351,7 +351,7 @@ void Lexer::skipToNextLine()
     readChar();
 }
 
-static Token newSingleCharToken(const Type& tokenType, char ch, int lineNumber, int charNumber, int utf8CharNumber)
+static Token newSingleCharToken(Type tokenType, char ch, int lineNumber, int charNumber, int utf8CharNumber)
 {
     Token newToken;
     newToken.Type = tokenType;
@@ -368,7 +368,7 @@ static Token newSingleCharToken(const Type& tokenType, char ch, int lineNumber, 
 std::string Lexer::readIdentifier()
 {
     int start = position;
-    while ((isLetter(ch) && invisibleCharSize(input, position) == 0) || (start != position && isDigit(ch))) {
+    while ((isLetter(ch) && ((ch & 0x80) == 0 || invisibleCharSize(input, position) == 0)) || (start != position && isDigit(ch))) {
         readChar();
     }
     return input.substr(start, position - start);

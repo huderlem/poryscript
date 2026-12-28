@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 #include "json11.hpp"
@@ -171,13 +172,12 @@ static std::vector<std::vector<int>> findAllLiteral(const std::string& text, con
     }
     int start = 0;
     while (true) {
-        int i = stringsIndex(text.substr(start), literal);
-        if (i < 0) {
+        std::string::size_type i = text.find(literal, start);
+        if (i == std::string::npos) {
             return matches;
         }
-        start += i;
-        matches.push_back({start, start + int(literal.size())});
-        start += int(literal.size());
+        start = int(i) + int(literal.size());
+        matches.push_back({int(i), start});
     }
 }
 
@@ -402,8 +402,8 @@ std::string FontConfig::FormatText(std::string text, int maxWidth, int cursorOve
     }
 
     while (!word.empty()) {
-        auto [endPos, nextWord] = getNextWord(text.substr(pos));
-        pos += endPos;
+        auto [endPos, nextWord] = getNextWord(text, pos);
+        pos = endPos;
         if (isLineBreak(word)) {
             curWidth = 0;
             formattedSb += curLineSb;
@@ -476,7 +476,7 @@ bool FontConfig::shouldUseLineFeed(int curLineNum, int numLines) const
     return curLineNum >= numLines - 1;
 }
 
-std::tuple<int, std::string> FontConfig::getNextWord(const std::string& text) const
+std::tuple<int, std::string> FontConfig::getNextWord(const std::string& text, int start) const
 {
     bool escape = false;
     int endPos = 0;
@@ -485,7 +485,7 @@ std::tuple<int, std::string> FontConfig::getNextWord(const std::string& text) co
     bool foundRegularRune = false;
     bool endOnNext = false;
     int controlCodeLevel = 0;
-    int pos = 0;
+    int pos = start;
     while (pos < int(text.size())) {
         auto [ch, size] = utf8DecodeRuneInString(text, pos);
         if (endOnNext) {
@@ -614,7 +614,7 @@ int FontConfig::getWidth(const std::string& value, const std::string& fontID) co
     if (font == Fonts.end()) {
         return fallbackWidth;
     }
-    const std::map<std::string, int>& widths = font->second.Widths;
+    const std::unordered_map<std::string, int>& widths = font->second.Widths;
     auto width = widths.find(value);
     if (width == widths.end()) {
         auto defaultWidth = widths.find("default");

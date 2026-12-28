@@ -129,10 +129,9 @@ std::shared_ptr<chunk> chunk::createPostLogicChunk(int id, int lastStatementInde
 
 std::string renderCommandStatement(const CommandStatement* commandStmt)
 {
-    std::string sb;
-    sb += fmtSprintf("\t%s", commandStmt->Name.Value);
+    std::string sb = "\t" + commandStmt->Name.Value;
     if (!commandStmt->Args.empty()) {
-        sb += fmtSprintf(" %s", stringsJoin(commandStmt->Args, ", "));
+        sb += " " + stringsJoin(commandStmt->Args, ", ");
     }
     sb += "\n";
     return sb;

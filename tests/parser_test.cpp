@@ -47,8 +47,8 @@ struct parseErrorTest {
 
 static bool testScriptStatement(const Statement* s, const std::string& expectedName, const std::vector<commandArgs>& expectedCommandArgs);
 static bool testRawStatement(const Statement* s, const std::string& expectedValue);
-static void testConditionExpression(const OperatorExpression* expression, const Type& expectedType, const std::string& expectedOperand, const Type& expectedOperator, const std::string& expectedComparisonValue, ComparisonValueType expectedComparisonType);
-static void testOperatorExpression(const OperatorExpression* ex, const Type& expectType, const std::string& comparisonValue, const std::string& operand, const Type& op);
+static void testConditionExpression(const OperatorExpression* expression, Type expectedType, const std::string& expectedOperand, Type expectedOperator, const std::string& expectedComparisonValue, ComparisonValueType expectedComparisonType);
+static void testOperatorExpression(const OperatorExpression* ex, Type expectType, const std::string& comparisonValue, const std::string& operand, Type op);
 static void testSwitchCase(const SwitchCase* sc, const std::string& expectValue, int expectBodyLength);
 static void testMovement(const Statement* stmt, const std::string& expectedName, const std::vector<std::string>& expectedCommands);
 static void testMart(const Statement* stmt, const std::string& expectedName, const std::vector<std::string>& expectedItems);
@@ -57,7 +57,7 @@ static void testScriptedMapScript(const MapScript& mapScript, const std::string&
 static void testTableMapScript(const TableMapScript& mapScript, const std::string& expectedName, const std::string& expectedType, int expectedNumEntries);
 static void testTableMapScriptEntry(const TableMapScriptEntry& mapScriptEntry, const std::string& expectedCondition, const std::string& expectedComparison, const std::string& expectedName);
 static void testScriptedTableMapScriptEntry(const TableMapScriptEntry& mapScriptEntry, const std::string& expectedCondition, const std::string& expectedComparison, const std::string& expectedName, int expectedNumStatements);
-static void testScope(int i, const Statement* statement, const Type& expectedScope);
+static void testScope(int i, const Statement* statement, Type expectedScope);
 static void testConstant(const std::string& expected, const std::string& actual);
 static bool testLabels(const Statement* s, const std::vector<labelTest>& expectedLabels);
 static std::vector<std::filesystem::directory_entry> readDir(const std::string& dir);
@@ -453,16 +453,16 @@ script Test {
     testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[2]->Expression.get()), VAR, "VAR_4", LTE, "4", NormalComparison);
     testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[3]->Expression.get()), VAR, "VAR_5", GT, "5", NormalComparison);
     testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[4]->Expression.get()), VAR, "VAR_6", GTE, "6", NormalComparison);
-    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[5]->Expression.get()), FLAG, "FLAG_1", EQ, TRUE, NormalComparison);
-    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[6]->Expression.get()), FLAG, "FLAG_2 + BASE", EQ, FALSE, NormalComparison);
-    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[7]->Expression.get()), FLAG, "FLAG_3", EQ, TRUE, NormalComparison);
-    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[8]->Expression.get()), FLAG, "FLAG_4", EQ, FALSE, NormalComparison);
+    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[5]->Expression.get()), FLAG, "FLAG_1", EQ, "TRUE", NormalComparison);
+    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[6]->Expression.get()), FLAG, "FLAG_2 + BASE", EQ, "FALSE", NormalComparison);
+    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[7]->Expression.get()), FLAG, "FLAG_3", EQ, "TRUE", NormalComparison);
+    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[8]->Expression.get()), FLAG, "FLAG_4", EQ, "FALSE", NormalComparison);
     testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[9]->Expression.get()), VAR, "VAR_1", NEQ, "0", NormalComparison);
     testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[10]->Expression.get()), VAR, "VAR_2", EQ, "0", NormalComparison);
-    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[11]->Expression.get()), DEFEATED, "TRAINER_GARY", EQ, TRUE, NormalComparison);
-    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[12]->Expression.get()), DEFEATED, "TRAINER_BLUE", EQ, FALSE, NormalComparison);
-    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[13]->Expression.get()), DEFEATED, "TRAINER_GERALD", EQ, TRUE, NormalComparison);
-    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[14]->Expression.get()), DEFEATED, "TRAINER_AXLE", EQ, FALSE, NormalComparison);
+    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[11]->Expression.get()), DEFEATED, "TRAINER_GARY", EQ, "TRUE", NormalComparison);
+    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[12]->Expression.get()), DEFEATED, "TRAINER_BLUE", EQ, "FALSE", NormalComparison);
+    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[13]->Expression.get()), DEFEATED, "TRAINER_GERALD", EQ, "TRUE", NormalComparison);
+    testConditionExpression(dynamic_cast<const OperatorExpression*>(ifStmt->ElifConsequences[14]->Expression.get()), DEFEATED, "TRAINER_AXLE", EQ, "FALSE", NormalComparison);
     auto* nested = dynamic_cast<const IfStatement*>(ifStmt->Consequence->Body->Statements[0].get());
     REQUIRE(nested != nullptr);
     testConditionExpression(dynamic_cast<const OperatorExpression*>(nested->Consequence->Expression.get()), VAR, "VAR_7", NEQ, "0x4000", StrictValueComparison);
@@ -470,7 +470,7 @@ script Test {
     CHECK(ifStmt->ElseConsequence->Statements.size() == 5);
 }
 
-static void testConditionExpression(const OperatorExpression* expression, const Type& expectedType, const std::string& expectedOperand, const Type& expectedOperator, const std::string& expectedComparisonValue, ComparisonValueType expectedComparisonType)
+static void testConditionExpression(const OperatorExpression* expression, Type expectedType, const std::string& expectedOperand, Type expectedOperator, const std::string& expectedComparisonValue, ComparisonValueType expectedComparisonType)
 {
     REQUIRE(expression != nullptr);
     CHECK(expression->Type == expectedType);
@@ -603,7 +603,7 @@ script Test {
     testOperatorExpression(op, FLAG, "TRUE", "FLAG_1", NEQ);
 }
 
-static void testOperatorExpression(const OperatorExpression* ex, const Type& expectType, const std::string& comparisonValue, const std::string& operand, const Type& op)
+static void testOperatorExpression(const OperatorExpression* ex, Type expectType, const std::string& comparisonValue, const std::string& operand, Type op)
 {
     REQUIRE(ex != nullptr);
     REQUIRE(ex->Type == expectType);
@@ -1002,7 +1002,7 @@ mapscripts(global) MapScripts3 {}
     }
 }
 
-static void testScope(int i, const Statement* statement, const Type& expectedScope)
+static void testScope(int i, const Statement* statement, Type expectedScope)
 {
     CAPTURE(i);
     if (auto* script = dynamic_cast<const ScriptStatement*>(statement)) {

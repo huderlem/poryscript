@@ -5,6 +5,7 @@
 #include <regex>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 #include "json11.hpp"
@@ -27,7 +28,7 @@ struct compiledTextReplacement {
 };
 
 struct Fonts {
-    std::map<std::string, int> Widths;
+    std::unordered_map<std::string, int> Widths;
     int CursorOverlapWidth = 0;
     int MaxLineLength = 0;
     int NumLines = 0;
@@ -103,7 +104,11 @@ struct FontConfig {
     std::string FormatText(std::string text, int maxWidth, int cursorOverlapWidth, const std::string& fontID, int numLines) const;
 
     bool shouldUseLineFeed(int curLineNum, int numLines) const;
-    std::tuple<int, std::string> getNextWord(const std::string& text) const;
+
+    // getNextWord returns the first word at or after start, and the offset of the
+    // text that follows it.
+    std::tuple<int, std::string> getNextWord(const std::string& text, int start = 0) const;
+
     bool isLineBreak(const std::string& word) const;
     bool isAutoLineBreak(const std::string& word) const;
     bool isParagraphBreak(const std::string& word) const;

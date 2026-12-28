@@ -85,7 +85,7 @@ struct ScriptStatement : Statement {
     poryscript::Token Token;
     Identifier Name;
     std::unique_ptr<BlockStatement> Body;
-    Type Scope;
+    Type Scope = ILLEGAL;
 
     std::vector<const Statement*> AllChildren() const override;
 
@@ -139,7 +139,7 @@ struct TextStatement : Statement {
     Identifier Name;
     std::string Value;
     std::string StringType;
-    Type Scope;
+    Type Scope = ILLEGAL;
 
     std::vector<const Statement*> AllChildren() const override;
 
@@ -153,7 +153,7 @@ struct MovementStatement : Statement {
     poryscript::Token Token;
     Identifier Name;
     std::vector<poryscript::Token> MovementCommands;
-    Type Scope;
+    Type Scope = ILLEGAL;
 
     std::vector<const Statement*> AllChildren() const override;
 
@@ -168,7 +168,7 @@ struct MartStatement : Statement {
     Identifier Name;
     std::vector<poryscript::Token> TokenItems;
     std::vector<std::string> Items;
-    Type Scope;
+    Type Scope = ILLEGAL;
 
     std::vector<const Statement*> AllChildren() const override;
 
@@ -185,7 +185,7 @@ struct BooleanExpression {
 // BinaryExpression is a binary boolean expression.
 struct BinaryExpression : BooleanExpression {
     std::unique_ptr<BooleanExpression> Left;
-    Type Operator;
+    Type Operator = ILLEGAL;
     std::unique_ptr<BooleanExpression> Right;
 
     std::string String() const override;
@@ -200,10 +200,10 @@ enum ComparisonValueType { NormalComparison, StrictValueComparison };
 // OperatorExpression represents a built-in operator, like flag(FLAG_1) and var(VAR_1).
 struct OperatorExpression : BooleanExpression {
     Token Operand;
-    poryscript::Type Operator;
+    poryscript::Type Operator = ILLEGAL;
     std::string ComparisonValue;
     poryscript::ComparisonValueType ComparisonValueType = NormalComparison;
-    poryscript::Type Type;
+    poryscript::Type Type = ILLEGAL;
     std::unique_ptr<CommandStatement> PreambleStatement;
 
     std::string String() const override;
@@ -322,7 +322,7 @@ struct MapScriptsStatement : Statement {
     Identifier Name;
     std::vector<MapScript> MapScripts;
     std::vector<TableMapScript> TableMapScripts;
-    Type Scope;
+    Type Scope = ILLEGAL;
 
     std::vector<const Statement*> AllChildren() const override;
 

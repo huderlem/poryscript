@@ -1,7 +1,7 @@
-#include <map>
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <vector>
 
 #include "doctest.h"
@@ -415,7 +415,7 @@ TEST_CASE("FontConfigFromJson")
     CHECK_THROWS_WITH_AS(FontConfigFromJson(json, fc), "invalid JSON value for 'widths': expected a number", std::runtime_error);
     CHECK(fc.DefaultFontID == "f");
     REQUIRE(fc.Fonts.size() == 3);
-    CHECK(fc.Fonts.at("f").Widths == std::map<std::string, int>{{"a", 1}, {"b", 0}, {"c", 0}});
+    CHECK(fc.Fonts.at("f").Widths == std::unordered_map<std::string, int>{{"a", 1}, {"b", 0}, {"c", 0}});
     CHECK(fc.Fonts.at("f").CursorOverlapWidth == 2);
     CHECK(fc.Fonts.at("f").MaxLineLength == 3);
     CHECK(fc.Fonts.at("f").NumLines == 4);

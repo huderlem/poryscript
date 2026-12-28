@@ -125,8 +125,8 @@ static void renderBranchComparison(std::string& sb, const conditionDestination& 
 
 static void renderFlagComparison(std::string& sb, const conditionDestination& dest, const std::string& scriptName)
 {
-    if ((dest.operatorExpression->Operator == EQ && dest.operatorExpression->ComparisonValue == TRUE) ||
-        (dest.operatorExpression->Operator == NEQ && dest.operatorExpression->ComparisonValue == FALSE)) {
+    if ((dest.operatorExpression->Operator == EQ && dest.operatorExpression->ComparisonValue == "TRUE") ||
+        (dest.operatorExpression->Operator == NEQ && dest.operatorExpression->ComparisonValue == "FALSE")) {
         sb += fmtSprintf("\tgoto_if_set %s, %s_%d\n", dest.operatorExpression->Operand.Literal, scriptName, dest.id);
     } else {
         sb += fmtSprintf("\tgoto_if_unset %s, %s_%d\n", dest.operatorExpression->Operand.Literal, scriptName, dest.id);
@@ -158,8 +158,8 @@ static void renderVarComparison(std::string& sb, const conditionDestination& des
 static void renderDefeatedComparison(std::string& sb, const conditionDestination& dest, const std::string& scriptName)
 {
     sb += fmtSprintf("\tchecktrainerflag %s\n", dest.operatorExpression->Operand.Literal);
-    if ((dest.operatorExpression->Operator == EQ && dest.operatorExpression->ComparisonValue == TRUE) ||
-        (dest.operatorExpression->Operator == NEQ && dest.operatorExpression->ComparisonValue == FALSE)) {
+    if ((dest.operatorExpression->Operator == EQ && dest.operatorExpression->ComparisonValue == "TRUE") ||
+        (dest.operatorExpression->Operator == NEQ && dest.operatorExpression->ComparisonValue == "FALSE")) {
         sb += fmtSprintf("\tgoto_if 1, %s_%d\n", scriptName, dest.id);
     } else {
         sb += fmtSprintf("\tgoto_if 0, %s_%d\n", scriptName, dest.id);

@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -28,9 +29,9 @@ static SourceLinePosition literalSourcePosition(const Token& tok, int offset, bo
 static std::string getImplicitTextLabel(const std::string& scriptName, int i);
 static std::string getImplicitMovementLabel(const std::string& scriptName, int i);
 static std::string getMovementsKey(const std::vector<Token>& movements);
-static std::vector<Token> parseMovementValue(Parser* p, bool allowMultiple, const Type& closingToken);
+static std::vector<Token> parseMovementValue(Parser* p, bool allowMultiple, Type closingToken);
 static std::vector<Token> parseMartValue(Parser* p, bool allowMultiple);
-static Type getNegatedBooleanOperator(const Type& op);
+static Type getNegatedBooleanOperator(Type op);
 
 static const std::map<Type, bool> topLevelTokens = {
     {SCRIPT, true},
@@ -42,10 +43,10 @@ static const std::map<Type, bool> topLevelTokens = {
     {CONST, true},
 };
 
-void impData::add(const impData& other)
+void impData::add(impData&& other)
 {
-    texts.insert(texts.end(), other.texts.begin(), other.texts.end());
-    movements.insert(movements.end(), other.movements.begin(), other.movements.end());
+    texts.insert(texts.end(), std::make_move_iterator(other.texts.begin()), std::make_move_iterator(other.texts.end()));
+    movements.insert(movements.end(), std::make_move_iterator(other.movements.begin()), std::make_move_iterator(other.movements.end()));
 }
 
 CommandConfig CommandConfigFromJson(const json11::Json& json)
@@ -121,11 +122,11 @@ bool Parser::loadFonts(bool forFormat)
         if (enableEnvironmentErrors) {
             std::cerr << fmtSprintf("PORYSCRIPT WARNING: Failed to load fonts JSON config file. Text auto-formatting will not work. Please specify a valid font config filepath with -fc option. '%s'\n", e.what());
         }
-        fonts = fc;
+        fonts = std::move(fc);
         return true;
     }
     fc.compileReplacements();
-    fonts = fc;
+    fonts = std::move(fc);
     return true;
 }
 
@@ -139,10 +140,9 @@ void Parser::validateTextLineWidth(const Token& tok)
     if (fontID.empty()) {
         fontID = fonts->DefaultFontID;
     }
-    Fonts font;
-    if (auto it = fonts->Fonts.find(fontID); it != fonts->Fonts.end()) {
-        font = it->second;
-    }
+    Fonts noFont;
+    auto it = fonts->Fonts.find(fontID);
+    const Fonts& font = it != fonts->Fonts.end() ? it->second : noFont;
 
     int maxWidth = maxLineLength;
     if (maxWidth <= 0) {
@@ -256,41 +256,41 @@ const Statement* Parser::peekContinueStack() const
 
 void Parser::nextToken()
 {
-    curToken = peekToken;
-    peekToken = peek2Token;
-    peek2Token = peek3Token;
-    peek3Token = peek4Token;
+    curToken = std::move(peekToken);
+    peekToken = std::move(peek2Token);
+    peek2Token = std::move(peek3Token);
+    peek3Token = std::move(peek4Token);
     peek4Token = l.NextToken();
 }
 
-bool Parser::peekTokenIs(const Type& expectedType) const
+bool Parser::peekTokenIs(Type expectedType) const
 {
     return peekToken.Type == expectedType;
 }
 
-bool Parser::peek2TokenIs(const Type& expectedType) const
+bool Parser::peek2TokenIs(Type expectedType) const
 {
     return peek2Token.Type == expectedType;
 }
 
-bool Parser::peek3TokenIs(const Type& expectedType) const
+bool Parser::peek3TokenIs(Type expectedType) const
 {
     return peek3Token.Type == expectedType;
 }
 
-bool Parser::peek4TokenIs(const Type& expectedType) const
+bool Parser::peek4TokenIs(Type expectedType) const
 {
     return peek4Token.Type == expectedType;
 }
 
-std::optional<ParseError> Parser::expectPeek(const Type& expectedType)
+std::optional<ParseError> Parser::expectPeek(Type expectedType)
 {
     if (peekTokenIs(expectedType)) {
         nextToken();
         return std::nullopt;
     }
 
-    return NewParseError(peekToken, fmtSprintf("expected next token to be '%s', got '%s' instead", expectedType, peekToken.Literal));
+    return NewParseError(peekToken, fmtSprintf("expected next token to be '%s', got '%s' instead", TypeName(expectedType), peekToken.Literal));
 }
 
 std::tuple<std::optional<std::string>, std::unique_ptr<CommandStatement>, impData> Parser::expectPeekVarOrAutoVar(const std::string& scriptName)
@@ -315,10 +315,10 @@ std::tuple<std::optional<std::string>, std::unique_ptr<CommandStatement>, impDat
             }
             varName = commandStmt->Args.at(*cmd.VarNameArgPosition);
         }
-        return {varName, std::move(commandStmt), resultImpData};
+        return {varName, std::move(commandStmt), std::move(resultImpData)};
     }
 
-    throw NewParseError(peekToken, fmtSprintf("expected next token to be '%s' or auto-var command, got '%s' instead", VAR, peekToken.Literal));
+    throw NewParseError(peekToken, fmtSprintf("expected next token to be '%s' or auto-var command, got '%s' instead", TypeName(VAR), peekToken.Literal));
 }
 
 bool Parser::peekTokenIsAutoVar() const
@@ -358,7 +358,7 @@ std::unique_ptr<Program> Parser::ParseProgram()
 
     // Build list of Texts from both inline and explicit texts.
     // Generate error if there are any name clashes.
-    program->Texts.insert(program->Texts.end(), inlineTexts.begin(), inlineTexts.end());
+    program->Texts = std::move(inlineTexts);
     for (const TextStatement* textStmt : textStatements) {
         Text newText;
         newText.Value = textStmt->Value;
@@ -366,14 +366,13 @@ std::unique_ptr<Program> Parser::ParseProgram()
         newText.Name = textStmt->Name.Value;
         newText.IsGlobal = textStmt->Scope == GLOBAL;
         newText.Token = textStmt->Token;
-        program->Texts.push_back(newText);
+        program->Texts.push_back(std::move(newText));
     }
     std::set<std::string> names;
     for (const Text& text : program->Texts) {
-        if (names.count(text.Name) > 0) {
+        if (!names.insert(text.Name).second) {
             throw NewParseError(text.Token, fmtSprintf("duplicate text label '%s'. Choose a unique label that won't clash with the auto-generated text labels", text.Name));
         }
-        names.insert(text.Name);
     }
 
     // Build list of Movements from both inline and explicit movements.
@@ -438,22 +437,18 @@ void Parser::addImplicitData(const impData& implicitData)
 void Parser::addImplicitTexts(const std::vector<impText>& texts)
 {
     for (const impText& t : texts) {
-        textKey key = {t.text.Literal, t.stringType};
-        if (auto it = inlineTextsSet.find(key); it != inlineTextsSet.end()) {
-            t.command->Args[t.argPos] = it->second;
-        } else {
-            std::string textLabel = getImplicitTextLabel(t.scriptName, inlineTextCounts[t.scriptName]);
-            t.command->Args[t.argPos] = textLabel;
-            inlineTextCounts[t.scriptName]++;
-            inlineTextsSet[key] = textLabel;
+        auto [it, isNew] = inlineTextsSet.try_emplace({t.text.Literal, t.stringType});
+        if (isNew) {
+            it->second = getImplicitTextLabel(t.scriptName, inlineTextCounts[t.scriptName]++);
             Text newText;
-            newText.Name = textLabel;
+            newText.Name = it->second;
             newText.Value = t.text.Literal;
             newText.Token = t.text;
             newText.StringType = t.stringType;
             newText.IsGlobal = false;
-            inlineTexts.push_back(newText);
+            inlineTexts.push_back(std::move(newText));
         }
+        t.command->Args[t.argPos] = it->second;
     }
 }
 
@@ -487,7 +482,7 @@ void Parser::addImplicitMovements(const std::vector<impMovement>& movements)
     }
 }
 
-Type Parser::parseScopeModifier(const Type& defaultScope)
+Type Parser::parseScopeModifier(Type defaultScope)
 {
     Type scope = defaultScope;
     if (!peekTokenIs(LPAREN)) {
@@ -528,7 +523,7 @@ std::tuple<std::unique_ptr<ScriptStatement>, impData> Parser::parseScriptStateme
 
     auto [blockStmt, resultImpData] = parseBlockStatement(statement->Name.Value, braceToken);
     statement->Body = std::move(blockStmt);
-    return {std::move(statement), resultImpData};
+    return {std::move(statement), std::move(resultImpData)};
 }
 
 std::tuple<std::unique_ptr<BlockStatement>, impData> Parser::parseBlockStatement(const std::string& scriptName, const Token& startToken)
@@ -543,7 +538,7 @@ std::tuple<std::unique_ptr<BlockStatement>, impData> Parser::parseBlockStatement
         }
 
         auto [statements, stmtImpData] = parseStatement(scriptName);
-        resultImpData.add(stmtImpData);
+        resultImpData.add(std::move(stmtImpData));
 
         for (std::unique_ptr<Statement>& statement : statements) {
             block->Statements.push_back(std::move(statement));
@@ -551,7 +546,7 @@ std::tuple<std::unique_ptr<BlockStatement>, impData> Parser::parseBlockStatement
         nextToken();
     }
 
-    return {std::move(block), resultImpData};
+    return {std::move(block), std::move(resultImpData)};
 }
 
 std::tuple<std::shared_ptr<BlockStatement>, impData> Parser::parseSwitchBlockStatement(const std::string& scriptName, const Token& startToken)
@@ -567,14 +562,14 @@ std::tuple<std::shared_ptr<BlockStatement>, impData> Parser::parseSwitchBlockSta
 
         auto [statements, stmtImpData] = parseStatement(scriptName);
 
-        resultImpData.add(stmtImpData);
+        resultImpData.add(std::move(stmtImpData));
         for (std::unique_ptr<Statement>& statement : statements) {
             block->Statements.push_back(std::move(statement));
         }
         nextToken();
     }
 
-    return {block, resultImpData};
+    return {block, std::move(resultImpData)};
 }
 
 std::tuple<std::vector<std::unique_ptr<Statement>>, impData> Parser::parseStatement(const std::string& scriptName)
@@ -619,7 +614,7 @@ std::tuple<std::vector<std::unique_ptr<Statement>>, impData> Parser::parseStatem
         throw NewParseError(curToken, fmtSprintf("could not parse statement for '%s'", curToken.Literal));
     }
 
-    return {std::move(statements), resultImpData};
+    return {std::move(statements), std::move(resultImpData)};
 }
 
 std::tuple<std::unique_ptr<CommandStatement>, impData> Parser::parseCommandStatement(const std::string& scriptName)
@@ -660,7 +655,7 @@ std::tuple<std::unique_ptr<CommandStatement>, impData> Parser::parseCommandState
                 newImpText.text = strToken;
                 newImpText.stringType = text.stringType;
                 newImpText.scriptName = scriptName;
-                resultImpData.texts.push_back(newImpText);
+                resultImpData.texts.push_back(std::move(newImpText));
                 argParts.push_back("");
             } else if (IsStringLikeToken(curToken.Type)) {
                 std::string literal = applyTextReplacements(curToken.Literal);
@@ -672,7 +667,7 @@ std::tuple<std::unique_ptr<CommandStatement>, impData> Parser::parseCommandState
                 newImpText.argPos = int(command->Args.size());
                 newImpText.text = strToken;
                 newImpText.scriptName = scriptName;
-                resultImpData.texts.push_back(newImpText);
+                resultImpData.texts.push_back(std::move(newImpText));
                 argParts.push_back("");
             } else if (curToken.Type == STRINGTYPE) {
                 std::string stringType = curToken.Literal;
@@ -691,7 +686,7 @@ std::tuple<std::unique_ptr<CommandStatement>, impData> Parser::parseCommandState
                 newImpText.text = strToken;
                 newImpText.stringType = stringType;
                 newImpText.scriptName = scriptName;
-                resultImpData.texts.push_back(newImpText);
+                resultImpData.texts.push_back(std::move(newImpText));
                 argParts.push_back("");
             } else if (curToken.Type == MOVES) {
                 std::vector<Token> movements = parseMovesOperator();
@@ -700,7 +695,7 @@ std::tuple<std::unique_ptr<CommandStatement>, impData> Parser::parseCommandState
                 newImpMovement.argPos = int(command->Args.size());
                 newImpMovement.movements = movements;
                 newImpMovement.scriptName = scriptName;
-                resultImpData.movements.push_back(newImpMovement);
+                resultImpData.movements.push_back(std::move(newImpMovement));
                 argParts.push_back("");
             } else {
                 argParts.push_back(tryReplaceWithConstant(curToken.Literal));
@@ -715,7 +710,7 @@ std::tuple<std::unique_ptr<CommandStatement>, impData> Parser::parseCommandState
         }
     }
 
-    return {std::move(command), resultImpData};
+    return {std::move(command), std::move(resultImpData)};
 }
 
 std::unique_ptr<LabelStatement> Parser::tryParseLabelStatement()
@@ -921,7 +916,7 @@ std::unique_ptr<MovementStatement> Parser::parseMovementStatement()
     return statement;
 }
 
-static std::vector<Token> parseMovementValue(Parser* p, bool allowMultiple, const Type& closingToken)
+static std::vector<Token> parseMovementValue(Parser* p, bool allowMultiple, Type closingToken)
 {
     std::vector<Token> movementCommands;
     while (p->curToken.Type != closingToken) {
@@ -1109,7 +1104,7 @@ std::tuple<std::unique_ptr<MapScriptsStatement>, impData> Parser::parseMapscript
             nextToken();
             std::string scriptName = fmtSprintf("%s_%s", statement->Name.Value, mapScriptTypeToken.Literal);
             auto [blockStmt, stmtImpData] = parseBlockStatement(scriptName, braceToken);
-            resultImpData.add(stmtImpData);
+            resultImpData.add(std::move(stmtImpData));
             MapScript newMapScript;
             newMapScript.Type = mapScriptTypeToken;
             newMapScript.Name = scriptName;
@@ -1176,7 +1171,7 @@ std::tuple<std::unique_ptr<MapScriptsStatement>, impData> Parser::parseMapscript
                     nextToken();
                     std::string scriptName = fmtSprintf("%s_%s_%d", statement->Name.Value, mapScriptTypeToken.Literal, i);
                     auto [blockStmt, stmtImpData] = parseBlockStatement(scriptName, braceToken);
-                    resultImpData.add(stmtImpData);
+                    resultImpData.add(std::move(stmtImpData));
                     TableMapScriptEntry newTableMapScriptEntry;
                     newTableMapScriptEntry.Condition = conditionToken;
                     newTableMapScriptEntry.Comparison = comparisonValue;
@@ -1201,7 +1196,7 @@ std::tuple<std::unique_ptr<MapScriptsStatement>, impData> Parser::parseMapscript
         }
     }
 
-    return {std::move(statement), resultImpData};
+    return {std::move(statement), std::move(resultImpData)};
 }
 std::vector<Token> Parser::parseMovesOperator()
 {
@@ -1370,10 +1365,9 @@ std::tuple<Token, textValue> Parser::parseFormatStringOperator()
     }
 
     // Read default values from font config, if they weren't explicitly specified.
-    Fonts font;
-    if (auto it = fonts->Fonts.find(fontID); it != fonts->Fonts.end()) {
-        font = it->second;
-    }
+    Fonts noFont;
+    auto it = fonts->Fonts.find(fontID);
+    const Fonts& font = it != fonts->Fonts.end() ? it->second : noFont;
     if (maxLineLength <= 0) {
         maxLineLength = font.MaxLineLength;
     }
@@ -1408,14 +1402,14 @@ std::tuple<std::unique_ptr<IfStatement>, impData> Parser::parseIfStatement(const
 
     // First if statement condition
     auto [consequence, stmtImpData] = parseConditionExpression(scriptName, true);
-    resultImpData.add(stmtImpData);
+    resultImpData.add(std::move(stmtImpData));
     statement->Consequence = std::move(consequence);
 
     // Possibly-many elif conditions
     while (peekToken.Type == ELSEIF) {
         nextToken();
         auto [consequence, stmtImpData] = parseConditionExpression(scriptName, true);
-        resultImpData.add(stmtImpData);
+        resultImpData.add(std::move(stmtImpData));
         statement->ElifConsequences.push_back(std::move(consequence));
     }
 
@@ -1428,11 +1422,11 @@ std::tuple<std::unique_ptr<IfStatement>, impData> Parser::parseIfStatement(const
         Token braceToken = curToken;
         nextToken();
         auto [blockStmt, stmtImpData] = parseBlockStatement(scriptName, braceToken);
-        resultImpData.add(stmtImpData);
+        resultImpData.add(std::move(stmtImpData));
         statement->ElseConsequence = std::move(blockStmt);
     }
 
-    return {std::move(statement), resultImpData};
+    return {std::move(statement), std::move(resultImpData)};
 }
 
 std::tuple<std::unique_ptr<WhileStatement>, impData> Parser::parseWhileStatement(const std::string& scriptName)
@@ -1445,12 +1439,12 @@ std::tuple<std::unique_ptr<WhileStatement>, impData> Parser::parseWhileStatement
 
     // while statement condition
     auto [consequence, stmtImpData] = parseConditionExpression(scriptName, false);
-    resultImpData.add(stmtImpData);
+    resultImpData.add(std::move(stmtImpData));
     popBreakStack();
     popContinueStack();
     statement->Consequence = std::move(consequence);
 
-    return {std::move(statement), resultImpData};
+    return {std::move(statement), std::move(resultImpData)};
 }
 
 std::tuple<std::unique_ptr<DoWhileStatement>, impData> Parser::parseDoWhileStatement(const std::string& scriptName)
@@ -1469,7 +1463,7 @@ std::tuple<std::unique_ptr<DoWhileStatement>, impData> Parser::parseDoWhileState
     Token braceToken = curToken;
     nextToken();
     auto [blockStmt, stmtImpData] = parseBlockStatement(scriptName, braceToken);
-    resultImpData.add(stmtImpData);
+    resultImpData.add(std::move(stmtImpData));
     expression->Body = std::move(blockStmt);
     popBreakStack();
     popContinueStack();
@@ -1486,10 +1480,10 @@ std::tuple<std::unique_ptr<DoWhileStatement>, impData> Parser::parseDoWhileState
     if (curToken.Type != RPAREN) {
         throw NewParseError(curToken, fmtSprintf("expected ')', '&&', or '||' after boolean expression, but got '%s' instead", curToken.Literal));
     }
-    resultImpData.add(expressionImpData);
+    resultImpData.add(std::move(expressionImpData));
     expression->Expression = std::move(boolExpression);
     statement->Consequence = std::move(expression);
-    return {std::move(statement), resultImpData};
+    return {std::move(statement), std::move(resultImpData)};
 }
 
 std::unique_ptr<BreakStatement> Parser::parseBreakStatement(const std::string& scriptName)
@@ -1534,7 +1528,7 @@ std::tuple<std::unique_ptr<SwitchStatement>, std::unique_ptr<CommandStatement>, 
         throw NewRangeParseError(curToken, peekToken, "missing opening parenthesis of switch statement operand");
     }
     auto [autoVarOperand, preambleStatement, autovarImpData] = expectPeekVarOrAutoVar(scriptName);
-    resultImpData.add(autovarImpData);
+    resultImpData.add(std::move(autovarImpData));
 
     if (!autoVarOperand.has_value()) {
         nextToken();
@@ -1593,7 +1587,7 @@ std::tuple<std::unique_ptr<SwitchStatement>, std::unique_ptr<CommandStatement>, 
             nextToken();
 
             auto [body, stmtImpData] = parseSwitchBlockStatement(scriptName, braceToken);
-            resultImpData.add(stmtImpData);
+            resultImpData.add(std::move(stmtImpData));
             caseValueToken.Literal = caseValue;
             auto newSwitchCase = std::make_unique<SwitchCase>();
             newSwitchCase->Value = caseValueToken;
@@ -1608,7 +1602,7 @@ std::tuple<std::unique_ptr<SwitchStatement>, std::unique_ptr<CommandStatement>, 
             }
             nextToken();
             auto [body, stmtImpData] = parseSwitchBlockStatement(scriptName, braceToken);
-            resultImpData.add(stmtImpData);
+            resultImpData.add(std::move(stmtImpData));
             auto newSwitchCase = std::make_unique<SwitchCase>();
             newSwitchCase->IsDefault = true;
             newSwitchCase->Body = body;
@@ -1626,7 +1620,7 @@ std::tuple<std::unique_ptr<SwitchStatement>, std::unique_ptr<CommandStatement>, 
         throw NewRangeParseError(statement->Token, curToken, "switch statement has no cases or default case");
     }
 
-    return {std::move(statement), std::move(preambleStatement), resultImpData};
+    return {std::move(statement), std::move(preambleStatement), std::move(resultImpData)};
 }
 
 std::tuple<std::unique_ptr<ConditionExpression>, impData> Parser::parseConditionExpression(const std::string& scriptName, bool requireExpression)
@@ -1643,7 +1637,7 @@ std::tuple<std::unique_ptr<ConditionExpression>, impData> Parser::parseCondition
         if (curToken.Type != RPAREN) {
             throw NewParseError(curToken, fmtSprintf("expected ')', '&&', or '||' after boolean expression, but got '%s' instead", curToken.Literal));
         }
-        resultImpData.add(expressionImpData);
+        resultImpData.add(std::move(expressionImpData));
         expression->Expression = std::move(boolExpression);
     }
     if (std::optional<ParseError> err = expectPeek(LBRACE)) {
@@ -1653,9 +1647,9 @@ std::tuple<std::unique_ptr<ConditionExpression>, impData> Parser::parseCondition
     nextToken();
 
     auto [blockStmt, stmtImpData] = parseBlockStatement(scriptName, braceToken);
-    resultImpData.add(stmtImpData);
+    resultImpData.add(std::move(stmtImpData));
     expression->Body = std::move(blockStmt);
-    return {std::move(expression), resultImpData};
+    return {std::move(expression), std::move(resultImpData)};
 }
 
 std::tuple<std::unique_ptr<BooleanExpression>, impData> Parser::parseBooleanExpression(bool single, bool negated, const std::string& scriptName)
@@ -1676,35 +1670,35 @@ std::tuple<std::unique_ptr<BooleanExpression>, impData> Parser::parseBooleanExpr
             negatedNested = !negated;
         }
         auto [nestedExpression, expressionImpData] = parseBooleanExpression(false, negatedNested, scriptName);
-        resultImpData.add(expressionImpData);
+        resultImpData.add(std::move(expressionImpData));
         if (curToken.Type != RPAREN) {
             throw NewRangeParseError(openToken, curToken, "missing closing ')' for nested boolean expression");
         }
         if (peekTokenIs(AND) || peekTokenIs(OR)) {
             nextToken();
             auto [rightExpression, rightImpData] = parseRightSideExpression(std::move(nestedExpression), single, negated, scriptName);
-            resultImpData.add(rightImpData);
-            return {std::move(rightExpression), resultImpData};
+            resultImpData.add(std::move(rightImpData));
+            return {std::move(rightExpression), std::move(resultImpData)};
         }
         nextToken();
-        return {std::move(nestedExpression), resultImpData};
+        return {std::move(nestedExpression), std::move(resultImpData)};
     }
 
     auto [leaf, leafImpData] = parseLeafBooleanExpression(scriptName);
-    resultImpData.add(leafImpData);
+    resultImpData.add(std::move(leafImpData));
 
     if (negated) {
         leaf->Operator = getNegatedBooleanOperator(leaf->Operator);
     }
     if (single) {
-        return {std::move(leaf), resultImpData};
+        return {std::move(leaf), std::move(resultImpData)};
     }
     auto [rightExpression, rightImpData] = parseRightSideExpression(std::move(leaf), single, negated, scriptName);
-    resultImpData.add(rightImpData);
-    return {std::move(rightExpression), resultImpData};
+    resultImpData.add(std::move(rightImpData));
+    return {std::move(rightExpression), std::move(resultImpData)};
 }
 
-static Type getNegatedBooleanOperator(const Type& op)
+static Type getNegatedBooleanOperator(Type op)
 {
     if (op == EQ) {
         return NEQ;
@@ -1738,7 +1732,7 @@ std::tuple<std::unique_ptr<BooleanExpression>, impData> Parser::parseRightSideEx
     if (curToken.Type == AND) {
         Type op = curTokenType;
         auto [right, expressionImpData] = parseBooleanExpression(true, negated, scriptName);
-        resultImpData.add(expressionImpData);
+        resultImpData.add(std::move(expressionImpData));
         auto grouped = std::make_unique<BinaryExpression>();
         grouped->Left = std::move(left);
         grouped->Operator = op;
@@ -1746,9 +1740,9 @@ std::tuple<std::unique_ptr<BooleanExpression>, impData> Parser::parseRightSideEx
         if (curToken.Type == AND) {
             // Go parses the whole rest of the expression as the right side of this '&&', even past a '||'.
             auto [next, nextImpData] = parseBooleanExpression(true, negated, scriptName);
-            resultImpData.add(nextImpData);
+            resultImpData.add(std::move(nextImpData));
             auto [rest, restImpData] = parseRightSideExpression(std::move(next), true, negated, scriptName);
-            resultImpData.add(restImpData);
+            resultImpData.add(std::move(restImpData));
             auto binaryExpression = std::make_unique<BinaryExpression>();
             binaryExpression->Left = std::move(grouped);
             binaryExpression->Operator = op;
@@ -1756,20 +1750,20 @@ std::tuple<std::unique_ptr<BooleanExpression>, impData> Parser::parseRightSideEx
             grouped = std::move(binaryExpression);
         }
         auto [boolExpression, exprImpData] = parseRightSideExpression(std::move(grouped), single, negated, scriptName);
-        resultImpData.add(exprImpData);
-        return {std::move(boolExpression), resultImpData};
+        resultImpData.add(std::move(exprImpData));
+        return {std::move(boolExpression), std::move(resultImpData)};
     } else if (curToken.Type == OR && !single) {
         // Go ignores single here, so the right side of an '&&' could take in a following '||'.
         Type op = curTokenType;
         auto [right, exprImpData] = parseBooleanExpression(false, negated, scriptName);
-        resultImpData.add(exprImpData);
+        resultImpData.add(std::move(exprImpData));
         auto binaryExpression = std::make_unique<BinaryExpression>();
         binaryExpression->Left = std::move(left);
         binaryExpression->Operator = op;
         binaryExpression->Right = std::move(right);
-        return {std::move(binaryExpression), resultImpData};
+        return {std::move(binaryExpression), std::move(resultImpData)};
     } else {
-        return {std::move(left), resultImpData};
+        return {std::move(left), std::move(resultImpData)};
     }
 }
 
@@ -1796,10 +1790,10 @@ std::tuple<std::unique_ptr<OperatorExpression>, impData> Parser::parseLeafBoolea
         Token operatorToken = curToken;
         operatorExpression->Type = operatorToken.Type;
         if (std::optional<ParseError> err = expectPeek(LPAREN)) {
-            throw NewRangeParseError(operatorToken, peekToken, fmtSprintf("missing opening parenthesis for condition operator '%s'", operatorExpression->Type));
+            throw NewRangeParseError(operatorToken, peekToken, fmtSprintf("missing opening parenthesis for condition operator '%s'", TypeName(operatorExpression->Type)));
         }
         if (peekToken.Type == RPAREN) {
-            throw NewRangeParseError(operatorToken, peekToken, fmtSprintf("missing value for condition operator '%s'", operatorExpression->Type));
+            throw NewRangeParseError(operatorToken, peekToken, fmtSprintf("missing value for condition operator '%s'", TypeName(operatorExpression->Type)));
         }
         nextToken();
         std::vector<std::string> parts;
@@ -1821,7 +1815,7 @@ std::tuple<std::unique_ptr<OperatorExpression>, impData> Parser::parseLeafBoolea
         operatorExpression->Operand.Type = IDENT;
         operatorExpression->Operand.Literal = *autoVarOperand;
         operatorExpression->PreambleStatement = std::move(preambleStatement);
-        resultImpData.add(autoVarImpData);
+        resultImpData.add(std::move(autoVarImpData));
     }
 
     nextToken();
@@ -1829,7 +1823,7 @@ std::tuple<std::unique_ptr<OperatorExpression>, impData> Parser::parseLeafBoolea
         if (operatorExpression->Type == VAR) {
             operatorExpression->ComparisonValue = "0";
         } else if (operatorExpression->Type == FLAG || operatorExpression->Type == DEFEATED) {
-            operatorExpression->ComparisonValue = FALSE;
+            operatorExpression->ComparisonValue = "FALSE";
         }
     } else {
         if (operatorExpression->Type == VAR) {
@@ -1841,7 +1835,7 @@ std::tuple<std::unique_ptr<OperatorExpression>, impData> Parser::parseLeafBoolea
         }
     }
 
-    return {std::move(operatorExpression), resultImpData};
+    return {std::move(operatorExpression), std::move(resultImpData)};
 }
 
 void Parser::parseConditionVarOperator(OperatorExpression* expression)
@@ -1913,7 +1907,7 @@ void Parser::parseConditionFlagLikeOperator(OperatorExpression* expression, cons
     if (curToken.Type != EQ && curToken.Type != NEQ) {
         // Missing '==' or '!=' means test for implicit truthiness.
         expression->Operator = EQ;
-        expression->ComparisonValue = TRUE;
+        expression->ComparisonValue = "TRUE";
         return;
     }
 
@@ -1928,7 +1922,7 @@ void Parser::parseConditionFlagLikeOperator(OperatorExpression* expression, cons
     if (curToken.Type != TRUE && curToken.Type != FALSE) {
         throw NewParseError(curToken, fmtSprintf("invalid %s comparison value '%s'. Only TRUE and FALSE are allowed", operatorName, curToken.Literal));
     }
-    expression->ComparisonValue = curToken.Type;
+    expression->ComparisonValue = TypeName(curToken.Type);
     nextToken();
 }
 
@@ -2010,21 +2004,21 @@ std::tuple<std::vector<std::unique_ptr<Statement>>, impData> Parser::parsePorysw
             for (std::unique_ptr<Statement>& stmt : poryswitchStatements) {
                 statements.push_back(std::move(stmt));
             }
-            resultImpData.add(stmtImpData);
+            resultImpData.add(std::move(stmtImpData));
             nextToken();
         } else {
             auto [stmts, stmtImpData] = parseStatement(scriptName);
             for (std::unique_ptr<Statement>& stmt : stmts) {
                 statements.push_back(std::move(stmt));
             }
-            resultImpData.add(stmtImpData);
+            resultImpData.add(std::move(stmtImpData));
             nextToken();
         }
         if (!allowMultiple) {
             break;
         }
     }
-    return {std::move(statements), resultImpData};
+    return {std::move(statements), std::move(resultImpData)};
 }
 
 void Parser::parseConstant()

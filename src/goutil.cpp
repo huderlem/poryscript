@@ -234,16 +234,13 @@ std::string stringsTrimRight(const std::string& s, const std::string& cutset)
     return s.substr(0, end);
 }
 
-std::tuple<char32_t, int> utf8DecodeRuneInString(const std::string& s, int offset)
+std::tuple<char32_t, int> decodeMultiByteRune(const std::string& s, int offset)
 {
     int n = int(s.size()) - offset;
     if (n < 1) {
         return {utf8RuneError, 0};
     }
     unsigned char s0 = s[offset];
-    if (s0 < 0x80) {
-        return {s0, 1};
-    }
     int size = 0;
     char32_t r = 0;
     unsigned char lo = 0x80;

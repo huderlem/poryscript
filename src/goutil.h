@@ -80,9 +80,19 @@ std::string stringsTrimRight(const std::string& s, const std::string& cutset);
 // Matches Go's utf8.RuneError.
 constexpr char32_t utf8RuneError = 0xFFFD;
 
+// The part of utf8DecodeRuneInString that isn't about ASCII.
+std::tuple<char32_t, int> decodeMultiByteRune(const std::string& s, int offset);
+
 // Matches Go's utf8.DecodeRuneInString(s[offset:]). An offset at or past the
 // end of s gives (utf8RuneError, 0).
-std::tuple<char32_t, int> utf8DecodeRuneInString(const std::string& s, int offset);
+inline std::tuple<char32_t, int> utf8DecodeRuneInString(const std::string& s, int offset)
+{
+    // Most text is ASCII, so this is inline and the rest isn't.
+    if (offset < int(s.size()) && (s[offset] & 0x80) == 0) {
+        return {char32_t(s[offset]), 1};
+    }
+    return decodeMultiByteRune(s, offset);
+}
 
 // Matches Go's utf8.RuneCountInString.
 int utf8RuneCountInString(const std::string& s);

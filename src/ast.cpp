@@ -114,12 +114,12 @@ std::string MartStatement::TokenLiteral() const
 
 std::string BinaryExpression::String() const
 {
-    return fmtSprintf("(%s) %s (%s)", Left->String(), Operator, Right->String());
+    return fmtSprintf("(%s) %s (%s)", Left->String(), TypeName(Operator), Right->String());
 }
 
 std::string OperatorExpression::String() const
 {
-    return fmtSprintf("%s(%s) %s %s", Type, Operand.Literal, Operator, ComparisonValue);
+    return fmtSprintf("%s(%s) %s %s", TypeName(Type), Operand.Literal, TypeName(Operator), ComparisonValue);
 }
 
 std::vector<const Statement*> IfStatement::AllChildren() const

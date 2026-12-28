@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "ast.h"
@@ -34,7 +35,8 @@ static std::shared_ptr<chunk> splitBooleanExpressionChunks(const BooleanExpressi
 static std::tuple<std::shared_ptr<jump>, int> createWhileStatementChunks(const WhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>>& remainingChunks, int& chunkCounter);
 static doWhileChunks createDoWhileStatementChunks(const DoWhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>>& remainingChunks, int& chunkCounter);
 static std::tuple<std::shared_ptr<jump>, int> createSwitchStatementChunks(const SwitchStatement* stmt, int statementIndex, chunk* curChunk, std::vector<std::shared_ptr<chunk>>& remainingChunks, int& chunkCounter);
-static void checkScriptLabels(const std::map<int, std::shared_ptr<chunk>>& chunks, const std::string& scriptName, const Program* program);
+static std::vector<const LabelStatement*> getScriptLabels(const std::map<int, std::shared_ptr<chunk>>& chunks);
+static void checkScriptLabels(std::vector<const LabelStatement*> labelStmts, const std::string& scriptName, const std::set<std::string>& movementLabels);
 static std::vector<int> optimizeChunkOrder(const std::map<int, std::shared_ptr<chunk>>& chunks);
 static bool shouldEmitLineMarkers(bool enableLineMarkers, const std::string& inputFilepath);
 static void emitLineMarker(std::string& sb, int lineNumber, const std::string& inputFilepath);
@@ -43,7 +45,7 @@ Emitter::Emitter(const Program* program, bool optimize, bool enableLineMarkers, 
     : program(program),
       optimize(optimize),
       enableLineMarkers(enableLineMarkers),
-      inputFilepath(inputFilepath)
+      inputFilepath(stringsReplaceAll(inputFilepath, "\\", "\\\\"))
 {
 }
 
@@ -55,6 +57,15 @@ std::string Emitter::Emit() const
     std::set<std::string> textLabels;
     for (const Text& text : program->Texts) {
         textLabels.insert(text.Name);
+    }
+
+    // Do the same for the auto-generated movement labels.
+    std::set<std::string> movementLabels;
+    for (const std::unique_ptr<Statement>& stmt : program->TopLevelStatements) {
+        auto* movementStmt = dynamic_cast<const MovementStatement*>(stmt.get());
+        if (movementStmt != nullptr && movementStmt->Token.Type != MOVEMENT) {
+            movementLabels.insert(movementStmt->Name.Value);
+        }
     }
 
     int i = 0;
@@ -70,14 +81,14 @@ std::string Emitter::Emit() const
         }
 
         if (auto* mapScriptsStmt = dynamic_cast<const MapScriptsStatement*>(stmt.get())) {
-            std::string output = emitMapScriptStatement(mapScriptsStmt, textLabels);
+            std::string output = emitMapScriptStatement(mapScriptsStmt, textLabels, movementLabels);
             sb += output;
             i++;
             continue;
         }
 
         if (auto* scriptStmt = dynamic_cast<const ScriptStatement*>(stmt.get())) {
-            std::string output = emitScriptStatement(scriptStmt, textLabels);
+            std::string output = emitScriptStatement(scriptStmt, textLabels, movementLabels);
             sb += output;
             i++;
             continue;
@@ -117,7 +128,7 @@ std::string Emitter::Emit() const
     return sb;
 }
 
-std::string Emitter::emitMapScriptStatement(const MapScriptsStatement* mapScriptStmt, const std::set<std::string>& textLabels) const
+std::string Emitter::emitMapScriptStatement(const MapScriptsStatement* mapScriptStmt, const std::set<std::string>& textLabels, const std::set<std::string>& movementLabels) const
 {
     std::string sb;
     if (mapScriptStmt->Scope == GLOBAL) {
@@ -137,7 +148,7 @@ std::string Emitter::emitMapScriptStatement(const MapScriptsStatement* mapScript
 
     for (const MapScript& mapScript : mapScriptStmt->MapScripts) {
         if (mapScript.Script != nullptr) {
-            std::string scriptOutput = emitScriptStatement(mapScript.Script.get(), textLabels);
+            std::string scriptOutput = emitScriptStatement(mapScript.Script.get(), textLabels, movementLabels);
             sb += scriptOutput;
         }
     }
@@ -150,7 +161,7 @@ std::string Emitter::emitMapScriptStatement(const MapScriptsStatement* mapScript
         sb += "\t.2byte 0\n\n";
         for (const TableMapScriptEntry& scriptEntry : tableMapScript.Entries) {
             if (scriptEntry.Script != nullptr) {
-                std::string scriptOutput = emitScriptStatement(scriptEntry.Script.get(), textLabels);
+                std::string scriptOutput = emitScriptStatement(scriptEntry.Script.get(), textLabels, movementLabels);
                 sb += scriptOutput;
             }
         }
@@ -185,7 +196,7 @@ static void keepLabelsAfterJump(int i, const chunk* curChunk, std::vector<std::s
     }
 }
 
-std::string Emitter::emitScriptStatement(const ScriptStatement* scriptStmt, const std::set<std::string>& textLabels) const
+std::string Emitter::emitScriptStatement(const ScriptStatement* scriptStmt, const std::set<std::string>& textLabels, const std::set<std::string>& movementLabels) const
 {
     // The algorithm for emitting script statements is to split the scripts into
     // self-contained chunks that logically branch to one another. When branching logic
@@ -201,10 +212,9 @@ std::string Emitter::emitScriptStatement(const ScriptStatement* scriptStmt, cons
     std::vector<std::shared_ptr<chunk>> remainingChunks = {newChunk};
     std::map<const Statement*, int> breakStatementReturnChunks;
     std::map<const Statement*, int> breakStatementOriginChunks;
-    while (!remainingChunks.empty()) {
-        // Grab an unprocessed script chunk.
-        std::shared_ptr<chunk> curChunk = remainingChunks[0];
-        remainingChunks = std::vector<std::shared_ptr<chunk>>(remainingChunks.begin() + 1, remainingChunks.end());
+    for (int next = 0; next < int(remainingChunks.size()); next++) {
+        // Grab an unprocessed script chunk. Processing it can add more to the end.
+        std::shared_ptr<chunk> curChunk = std::move(remainingChunks[next]);
 
         // Skip over basic command and label statements.
         int i = 0;
@@ -325,7 +335,7 @@ std::string Emitter::emitScriptStatement(const ScriptStatement* scriptStmt, cons
         }
     }
 
-    return renderChunks(finalChunks, scriptStmt->Name.Value, scriptStmt->Scope == GLOBAL, textLabels);
+    return renderChunks(finalChunks, scriptStmt->Name.Value, scriptStmt->Scope == GLOBAL, textLabels, movementLabels);
 }
 
 static conditionDestination createConditionDestination(int destinationChunk, const OperatorExpression* operatorExpression)
@@ -633,10 +643,7 @@ static std::tuple<std::shared_ptr<jump>, int> createSwitchStatementChunks(const 
     return {newJump, returnID};
 }
 
-// Throws a ParseError for the first label, in source order, that repeats an earlier label of
-// the same script or clashes with one of the script's auto-generated movement labels. Labels
-// of other top-level statements are left to the assembler, as in Go.
-static void checkScriptLabels(const std::map<int, std::shared_ptr<chunk>>& chunks, const std::string& scriptName, const Program* program)
+static std::vector<const LabelStatement*> getScriptLabels(const std::map<int, std::shared_ptr<chunk>>& chunks)
 {
     std::vector<const LabelStatement*> labelStmts;
     for (const auto& [k, curChunk] : chunks) {
@@ -646,6 +653,14 @@ static void checkScriptLabels(const std::map<int, std::shared_ptr<chunk>>& chunk
             }
         }
     }
+    return labelStmts;
+}
+
+// Throws a ParseError for the first label, in source order, that repeats an earlier label of
+// the same script or clashes with one of the script's auto-generated movement labels. Labels
+// of other top-level statements are left to the assembler, as in Go.
+static void checkScriptLabels(std::vector<const LabelStatement*> labelStmts, const std::string& scriptName, const std::set<std::string>& movementLabels)
+{
     if (labelStmts.empty()) {
         return;
     }
@@ -653,21 +668,10 @@ static void checkScriptLabels(const std::map<int, std::shared_ptr<chunk>>& chunk
         return std::tie(a->Token.LineNumber, a->Token.StartCharIndex) < std::tie(b->Token.LineNumber, b->Token.StartCharIndex);
     });
 
-    std::set<std::string> movementLabels;
-    for (const std::unique_ptr<Statement>& stmt : program->TopLevelStatements) {
-        auto* movementStmt = dynamic_cast<const MovementStatement*>(stmt.get());
-        if (movementStmt != nullptr && movementStmt->Token.Type != MOVEMENT) {
-            const std::string& name = movementStmt->Name.Value;
-            if (name.substr(0, name.rfind("_Movement_")) == scriptName) {
-                movementLabels.insert(name);
-            }
-        }
-    }
-
     std::set<std::string> userLabels;
     for (const LabelStatement* labelStmt : labelStmts) {
         const std::string& name = labelStmt->Name.Value;
-        if (movementLabels.count(name) > 0) {
+        if (movementLabels.count(name) > 0 && name.substr(0, name.rfind("_Movement_")) == scriptName) {
             throw NewParseError(labelStmt->Token, fmtSprintf("duplicate movement label '%s'. Choose a unique label that won't clash with the auto-generated movement labels", name));
         }
         if (!userLabels.insert(name).second) {
@@ -676,7 +680,7 @@ static void checkScriptLabels(const std::map<int, std::shared_ptr<chunk>>& chunk
     }
 }
 
-std::string Emitter::renderChunks(const std::map<int, std::shared_ptr<chunk>>& chunks, const std::string& scriptName, bool isGlobal, const std::set<std::string>& textLabels) const
+std::string Emitter::renderChunks(const std::map<int, std::shared_ptr<chunk>>& chunks, const std::string& scriptName, bool isGlobal, const std::set<std::string>& textLabels, const std::set<std::string>& movementLabels) const
 {
     // Get sorted list of final chunk ids.
     std::vector<int> chunkIDs;
@@ -689,10 +693,14 @@ std::string Emitter::renderChunks(const std::map<int, std::shared_ptr<chunk>>& c
         std::sort(chunkIDs.begin(), chunkIDs.end());
     }
 
-    // Build a collection of chunk labels for error-reporting purposes.
+    // Build a collection of chunk labels for error-reporting purposes. Most
+    // scripts have no labels of their own that could clash with them.
+    std::vector<const LabelStatement*> labelStmts = getScriptLabels(chunks);
     std::set<std::string> chunkLabels;
-    for (const auto& [k, curChunk] : chunks) {
-        chunkLabels.insert(curChunk->getLabel(scriptName));
+    if (!labelStmts.empty()) {
+        for (const auto& [k, curChunk] : chunks) {
+            chunkLabels.insert(curChunk->getLabel(scriptName));
+        }
     }
 
     // First, render the bodies of each chunk. We'll
@@ -720,7 +728,7 @@ std::string Emitter::renderChunks(const std::map<int, std::shared_ptr<chunk>>& c
         }
     }
     // Go only checks a label against the script's chunk labels and the texts.
-    checkScriptLabels(chunks, scriptName, program);
+    checkScriptLabels(labelStmts, scriptName, movementLabels);
 
     // Render the labels of each chunk, followed by its body.
     // A label doesn't need to be rendered if nothing ever jumps
@@ -791,7 +799,11 @@ static bool shouldEmitLineMarkers(bool enableLineMarkers, const std::string& inp
 
 static void emitLineMarker(std::string& sb, int lineNumber, const std::string& inputFilepath)
 {
-    sb += fmtSprintf("# %d \"%s\"\n", lineNumber, stringsReplaceAll(inputFilepath, "\\", "\\\\"));
+    sb += "# ";
+    sb += std::to_string(lineNumber);
+    sb += " \"";
+    sb += inputFilepath;
+    sb += "\"\n";
 }
 
 void tryEmitLineMarker(std::string& sb, const Token& tok, bool enableLineMarkers, const std::string& inputFilepath)
