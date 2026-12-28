@@ -5,7 +5,6 @@
 #include <set>
 #include <stdexcept>
 #include <string>
-#include <tuple>
 #include <vector>
 
 #include "ast.h"
@@ -24,7 +23,7 @@ std::string chunk::getLabel(const std::string& scriptName) const
         // Main script entrypoint label.
         return scriptName;
     }
-    return fmtSprintf("%s_%d", scriptName.c_str(), id);
+    return fmtSprintf("%s_%d", scriptName, id);
 }
 
 void chunk::renderLabel(const std::string& scriptName, bool isGlobal, std::string& sb) const
@@ -32,9 +31,9 @@ void chunk::renderLabel(const std::string& scriptName, bool isGlobal, std::strin
     std::string label = getLabel(scriptName);
     bool isMainEntryPoint = id == 0;
     if (isMainEntryPoint && isGlobal) {
-        sb += fmtSprintf("%s::\n", label.c_str());
+        sb += fmtSprintf("%s::\n", label);
     } else {
-        sb += fmtSprintf("%s:\n", label.c_str());
+        sb += fmtSprintf("%s:\n", label);
     }
 }
 
@@ -50,15 +49,16 @@ void chunk::renderStatements(std::string& sb, const std::set<std::string>& chunk
                 // Error if the user-defined label collides with one of the auto-generated
                 // chunk or text labels.
                 if (chunkLabels.count(labelStmt->Name.Value) > 0) {
-                    throw NewParseError(labelStmt->Token, fmtSprintf("duplicate script label '%s'. Choose a unique label that won't clash with the auto-generated script labels", labelStmt->Name.Value.c_str()));
+                    throw NewParseError(labelStmt->Token, fmtSprintf("duplicate script label '%s'. Choose a unique label that won't clash with the auto-generated script labels", labelStmt->Name.Value));
                 }
                 if (textLabels.count(labelStmt->Name.Value) > 0) {
-                    throw NewParseError(labelStmt->Token, fmtSprintf("duplicate text label '%s'. Choose a unique label that won't clash with the auto-generated text labels", labelStmt->Name.Value.c_str()));
+                    throw NewParseError(labelStmt->Token, fmtSprintf("duplicate text label '%s'. Choose a unique label that won't clash with the auto-generated text labels", labelStmt->Name.Value));
                 }
                 tryEmitLineMarker(sb, labelStmt->Token, enableLineMarkers, inputFilepath);
                 sb += renderLabelStatement(labelStmt);
             } else {
-                throw std::runtime_error(fmtSprintf("could not render chunk statement '\"%s\"' because it is not a command or label statement", stmt->TokenLiteral().c_str()));
+                // Unreachable: every other statement ends its chunk.
+                throw std::runtime_error(fmtSprintf("could not render chunk statement '\"%s\"' because it is not a command or label statement", stmt->TokenLiteral()));
             }
         }
     }
@@ -73,11 +73,11 @@ bool chunk::renderBranching(const std::string& scriptName, std::string& sb, int 
 
     // Handle natural return logic that wasn't covered by a branch behavior.
     if (returnID == -1) {
-        sb += fmtSprintf("\t%s\n", getTerminatorCommand().c_str());
+        sb += fmtSprintf("\t%s\n", getTerminatorCommand());
         return false;
     } else if (returnID != nextChunkID) {
         registerJumpChunk(returnID);
-        sb += fmtSprintf("\tgoto %s_%d\n", scriptName.c_str(), returnID);
+        sb += fmtSprintf("\tgoto %s_%d\n", scriptName, returnID);
         return false;
     }
 
@@ -93,7 +93,7 @@ std::string chunk::getTerminatorCommand() const
     return "return";
 }
 
-std::tuple<std::vector<std::shared_ptr<chunk>>, int> chunk::splitChunkForBranch(int statementIndex, int& chunkCounter, std::vector<std::shared_ptr<chunk>> remainingChunks)
+int chunk::splitChunkForBranch(int statementIndex, int& chunkCounter, std::vector<std::shared_ptr<chunk>>& remainingChunks)
 {
     int returnID = 0;
     if (isLastStatement(statementIndex)) {
@@ -110,7 +110,7 @@ std::tuple<std::vector<std::shared_ptr<chunk>>, int> chunk::splitChunkForBranch(
         returnID = newChunk->id;
         this->returnID = newChunk->id;
     }
-    return {remainingChunks, returnID};
+    return returnID;
 }
 
 bool chunk::isLastStatement(int statementIndex) const
@@ -130,9 +130,9 @@ std::shared_ptr<chunk> chunk::createPostLogicChunk(int id, int lastStatementInde
 std::string renderCommandStatement(const CommandStatement* commandStmt)
 {
     std::string sb;
-    sb += fmtSprintf("\t%s", commandStmt->Name.Value.c_str());
+    sb += fmtSprintf("\t%s", commandStmt->Name.Value);
     if (!commandStmt->Args.empty()) {
-        sb += fmtSprintf(" %s", stringsJoin(commandStmt->Args, ", ").c_str());
+        sb += fmtSprintf(" %s", stringsJoin(commandStmt->Args, ", "));
     }
     sb += "\n";
     return sb;
@@ -142,9 +142,9 @@ static std::string renderLabelStatement(const LabelStatement* labelStmt)
 {
     std::string sb;
     if (labelStmt->IsGlobal) {
-        sb += fmtSprintf("%s::\n", labelStmt->Name.Value.c_str());
+        sb += fmtSprintf("%s::\n", labelStmt->Name.Value);
     } else {
-        sb += fmtSprintf("%s:\n", labelStmt->Name.Value.c_str());
+        sb += fmtSprintf("%s:\n", labelStmt->Name.Value);
     }
     return sb;
 }

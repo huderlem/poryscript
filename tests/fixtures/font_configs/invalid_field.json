@@ -1,0 +1,8 @@
+{
+    "defaultFontId": "a",
+    "fonts": {
+        "a": {"widths": {"default": 10}, "maxLineLength": 40, "numLines": 2},
+        "b": 5
+    },
+    "textReplacements": [{"pattern": "x", "replacement": "y"}]
+}

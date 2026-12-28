@@ -9,7 +9,7 @@ This is how the C++ port of Poryscript is written. The port should read like the
 
 | Build | Flags | Why |
 |---|---|---|
-| Default `make` (what decomp users run) | `-std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter -Werror=format` | No other `-Werror`, so a newer compiler's new warnings never break someone's ROM build. |
+| Default `make` (what decomp users run) | `-std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter` | No `-Werror`, so a newer compiler's new warnings never break someone's ROM build. |
 | `make STRICT=1`, `make check STRICT=1` and CI | the above, plus `-Werror -Wpedantic -Wold-style-cast -Wnon-virtual-dtor -D_GLIBCXX_ASSERTIONS -g -O1` | Warnings are errors for us, not for users. The switch is not called `DEBUG`, because pokeemerald-expansion passes `DEBUG=1` down to tool Makefiles. |
 | `make check STRICT=1 SANITIZE=1`: CI on Linux and macOS | the above, plus `-fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all -fno-omit-frame-pointer -Wno-maybe-uninitialized -Wno-unknown-warning-option` | Catches dangling pointers and out-of-range indexing, which Go caught for us. Without `-fno-sanitize-recover=all` a UBSan report doesn't fail the run. `float-cast-overflow` is not part of `undefined`, and json11's `int_value()` on a large number needs it. MinGW has no ASan. With the sanitizers on, g++ 15 reports a false `-Wmaybe-uninitialized` inside libstdc++'s `<regex>`; GCC's manual warns that sanitizers cause these. `STRICT=1` alone keeps that warning. clang++ doesn't know the option and rejects it under `-Werror` unless `-Wno-unknown-warning-option` is there too, which g++ in turn ignores. |
 
@@ -21,7 +21,7 @@ This is how the C++ port of Poryscript is written. The port should read like the
 
 - Each Go file becomes one header and one source in `src/`, with the same base name: `token`, `lexer`, `ast`, `parse_error`, `parser`, `formattext`, `emitter`, `chunk`, `branch`, `refactor`, `main` (no header). Go standard-library helpers live in `src/goutil.h`/`.cpp`, except those that only pls uses, which are in its own `src/plsutil.h`/`.cpp`.
 - `src/poryscript.manifest`, embedded in the Windows tool through `src/poryscript.rc`, makes Windows pass arguments and file names as UTF-8, so the code never converts them. The test runner doesn't embed it. Windows versions before 10 1903 ignore it.
-- A header holds struct definitions, function declarations and constants. Every function body goes in the `.cpp`, even one-liners like `TokenLiteral()`. The only exceptions are `virtual ~Statement() = default;` and the other `= default` virtual destructors, and the few JSON templates of pls's `plsutil.h`, which the compiler needs to see.
+- A header holds struct definitions, function declarations and constants. Every function body goes in the `.cpp`, even one-liners like `TokenLiteral()`. The only exceptions are `virtual ~Statement() = default;` and the other `= default` virtual destructors, and the templates (`fmtSprintf` and its `fmtArg` in `goutil.h`, and a few JSON ones in pls's `plsutil.h`), which the compiler needs to see.
 - Header structs follow Go's order, except that a type used by value, or as a smart pointer's or container's element, moves up above its first user (`BlockStatement` and `Identifier` above `ScriptStatement`). So does a `using` alias for a function type that a declaration in the header uses; if the alias needs a type defined below it, forward-declare that type just above it (`struct Parser;` above `poryswitchListValueParser`). Types that move above the same user keep Go's order among themselves.
 - Definitions in a `.cpp` follow the Go file's order, so diffs line up. After the includes, each `.cpp` declares all of its `static` functions, in definition order.
 - An unexported (camelCase) Go function is `static` in its `.cpp`. If another file or a test calls it, it is declared instead at the bottom of the header, under `// Internal to the <package> package.`
@@ -98,14 +98,18 @@ Lexer::Lexer(const std::string& input)
 - Go `switch` on a string becomes an `if`/`else if` chain in Go's case order: `case a, b:` becomes `x == a || x == b`, and `default:` becomes the final `else`. A tagless `switch` also becomes an `if` chain.
 - Go `switch` on an integer, rune or enum becomes a C++ `switch`. Every case ends in `break;` or `return`, and `case a, b:` becomes stacked labels.
 - `for {` becomes `while (true) {`, and `for cond {` becomes `while (cond) {`.
-- Go's `range` over a string yields runes, not bytes. Port it with the advance in the `for` header, so `continue` still works:
+- Go's `range` over a string yields runes, not bytes. Decode with a structured binding, and advance at the end of the body:
 
 ```cpp
-int size = 0;
-for (int i = 0; i < int(line.size()); i += size) {
-    char32_t ch = 0;
-    std::tie(ch, size) = utf8DecodeRuneInString(line, i);
+int i = 0;
+while (i < int(s.size())) {
+    auto [ch, size] = utf8DecodeRuneInString(s, i);
+    ...
+    i += size;
+}
 ```
+
+If the body has a `continue`, advance before it can run: loop on `next`, start the body with `int i = next;`, and put `next += size;` right after the decoding (`splitOnLineBreakEscapes`).
 
 ## Containers and strings
 
@@ -200,38 +204,30 @@ A test-only assertion, `_, ok := stmt.(*ast.TextStatement)`, becomes `dynamic_ca
 
 - Pass `std::string`, structs and containers as `const T&`. Pass `int`, `bool`, `char32_t` and enums by value. Not `std::string_view`: it dangles when the source string is a temporary, and C++17's `std::map<std::string, V>::find` doesn't accept it.
 - Never return a reference into an argument; return by value (`jsonField`). GCC 13 and later warn (`-Wdangling-reference`) when a caller binds such a result to a `const T&` and another argument is a temporary, such as a string literal passed as `const std::string&`.
-- If the Go function reassigns a parameter (`text = strings.ReplaceAll(text, ...)`, `remainingChunks`), take that parameter by value.
+- If the Go function reassigns a parameter (`text = strings.ReplaceAll(text, ...)`), take that parameter by value. A slice that Go takes, appends to and returns (`remainingChunks`) is a non-const reference instead, and not a result.
 - A Go pointer parameter used to write back a scalar or a builder (`chunkCounter *int`, `sb *strings.Builder`) becomes a non-const reference.
-- Multiple results (after removing a thrown `error`) are returned as `std::tuple`, with `return {a, b};` and `std::move(x)` for move-only values.
-  - If all the left-hand names are new, unpack with a structured binding.
-  - If any already exists, declare the new ones first (initialised), then `std::tie` all of them. Go's `_` becomes `std::ignore`.
-  - Never use `std::get<N>`.
-  - `Lexer::readString` returns a struct, `stringLiteral`, because it has six results.
+- Two results are returned as `std::tuple`, with `return {a, b};` and `std::move(x)` for move-only values, and the caller unpacks them with a structured binding, `auto [value, offsets] = ...;`.
+  - A result that isn't needed is still named, and not used. Don't declare variables first to `std::tie` them, and never use `std::get<N>`. If the results have to go into variables that exist, bind new names and assign.
+  - Three or more results of which some have the same type are a small struct with named fields (`lineWidth`, `doWhileChunks`), because a tuple's could be swapped unnoticed. So are two that are passed on together (`textValue`). Three of different types can stay a tuple (`parseSwitchStatement`).
+  - Tests may use `std::tie` to call a function repeatedly.
 - Go named results become locals, declared and initialised at the top and returned explicitly. If Go never assigns to them (`literalSourcePosition`), leave them out.
 - Go closures become lambdas capturing `[&]`; none of them outlive their scope. A `func(...)` parameter or type is a `std::function`, behind a `using` alias if Go names the type (`poryswitchListValueParser`).
 - Package-level `var` tables are `static const` in the `.cpp`. One that another file reads (`KeywordCommands`) is `extern const` in the header instead. Never construct a `std::regex` at namespace scope: a throw there calls `std::terminate` before `main`.
 
-```go
-remainingChunks, _, prevElifEntryID = splitBooleanExpressionChunks(stmt.ElifConsequences[i].Expression, chunkCounter, elifChunks[i].id, elseChunk.id, remainingChunks, -1)
-```
-```cpp
-std::tie(remainingChunks, std::ignore, prevElifEntryID) = splitBooleanExpressionChunks(stmt->ElifConsequences[i]->Expression.get(), chunkCounter, elifChunks[i]->id, elseChunk->id, remainingChunks, -1);
-```
-
 ## Errors
 
-The rule: an error that Go passes up to `main` is thrown; an error that its caller inspects and handles is returned.
+The rule: a function that fails throws, and returns only its value. An error with a source position is a `ParseError`, and any other is a `std::runtime_error` with Go's message. This replaces Go's `(value, err)`. pls's own functions still return `std::tuple<T, std::string>` or `std::tuple<T, jsonrpc2::error>`; see "poryscript-pls".
 
 - `ParseError` derives from `std::runtime_error`, as Go's implements `error`. It is the one struct whose constructor takes its fields:
   - The constructor fills the start fields from `tok1` and the end fields from `tok2`, matching `parse_error.go`.
   - `NewParseError(tok, m)` returns `ParseError(tok, tok, m)`, and `NewRangeParseError(t1, t2, m)` returns `ParseError(t1, t2, m)`.
   - The fields are never modified after construction. Never override `what()`; returning the `c_str()` of a string built inside it would dangle.
-  - There is no `Error()` member, because `what()` already holds that text. Go's `err.Error()` becomes `e.what()` on a caught exception, and just `err` where the error is a returned `std::string`.
+  - There is no `Error()` member, because `what()` already holds that text. Go's `err.Error()` becomes `e.what()`.
   - `ParseError` has no default constructor. The test helper `parseExpectedError`, which fills a zero `ParseError` through a table of field pointers, fills two local `Token`s through the same table instead (`&tok1.LineNumber`, `&tok2.EndLineNumber`, ...) and returns `NewRangeParseError(tok1, tok2, message)`.
 
 ```cpp
 ParseError::ParseError(const Token& tok1, const Token& tok2, const std::string& message)
-    : std::runtime_error(fmtSprintf("line %d: %s", tok1.LineNumber, message.c_str())),
+    : std::runtime_error(fmtSprintf("line %d: %s", tok1.LineNumber, message)),
       LineNumberStart(tok1.LineNumber), LineNumberEnd(tok2.EndLineNumber),
       CharStart(tok1.StartCharIndex), Utf8CharStart(tok1.StartUtf8CharIndex),
       CharEnd(tok2.EndCharIndex), Utf8CharEnd(tok2.EndUtf8CharIndex), Message(message)
@@ -244,10 +240,16 @@ ParseError::ParseError(const Token& tok1, const Token& tok2, const std::string& 
 - `main` catches `const std::exception& e` once, around everything but the `_WIN32` calls that set binary mode, prints `PORYSCRIPT ERROR: ` + `e.what()`, and returns 1. pls catches `const ParseError&` to read the position fields, then `const std::exception&` for the errors without a position.
 - The errors that `main.go` handles with `log.Fatalf("PORYSCRIPT ERROR: ...")` are thrown too, as a `std::runtime_error` with the text after that prefix. So the functions in `main.cpp` return no errors, and only `main` prints them.
 - `os.Exit(n)` is `std::exit(n)`. Only `parseOptions` calls it.
-- A `textReplacements` regex that fails to compile throws a `std::runtime_error` from `compileReplacements`, with Go's message. This is a recorded change: Go returned it through `LoadFontConfig`. The three `LoadFontConfig` call sites in `parser.go` still handle the returned `err` as Go does, but never see this failure as a value; it passes through them to `main`, even where Go ignores the error (`validateTextLineWidth`, `applyTextReplacements`).
-- A handled error is returned as `std::string err`, empty meaning nil: `std::tuple<FontConfig, std::string> LoadFontConfig(const std::string& filepath)`, and likewise `FormatText` and `ConvertString`.
-  - Where Go returns a usable value alongside the error, return the same partial value (`LoadFontConfig`).
-  - Every function on that error's path also returns it.
+- A caller that adds to an error or carries on without the value catches `const std::runtime_error&` around just that call:
+  - `readCommandConfig` adds "Failed to read command config file: ", or "Failed to load ...".
+  - `parseFormatStringOperator` turns `FormatText`'s error into a `ParseError`, or ignores it when linting.
+  - `Parser::loadFonts`, the only caller of `LoadFontConfig`, ignores the error, or prints it as a warning for a `format()`.
+- `LoadFontConfig` and `FontConfigFromJson` fill in a `FontConfig&` instead of returning one, because `format()` goes on with the valid part of an invalid file, as in Go.
+- A `textReplacements` regex that fails to compile throws a `std::runtime_error` from `compileReplacements`, with Go's message. It is always an error, even where every other problem with the font config is ignored, so `loadFonts` calls `compileReplacements` outside its `try`. This is a recorded change: Go returned it through `LoadFontConfig`.
+- These still return an error or `ok`, because their callers handle it on the spot and exceptions would only add a `try` to each:
+  - `strconvParseInt`, which returns `std::tuple<int64_t, std::string>`. `format()` ignores its error, `* N` in a movement puts it in a message, and the flag parser needs the value and the error.
+  - The flag parser: `flagFlagSet::Parse` and `flagFlag::Set` return the error text, which is empty if there is none.
+  - The JSON checks `jsonCheckType` and `jsonInt`, and the static `FromJson` functions that use them, record the first error in a `std::string& err` and go on to the next field. The function that starts with an empty `err` throws it at the end.
   - `(value, ok)` stays `std::tuple<..., bool>` (`FindStringTokenAtPosition`).
 - Most of `expectPeek`'s callers replace its error, so it returns `std::optional<ParseError>` instead of throwing:
 
@@ -262,7 +264,9 @@ if (std::optional<ParseError> err = expectPeek(IDENT)) {
 }
 ```
 
-At the two call sites that return `err` itself, write `throw *err;`. Never catch an exception except in `main`, pls's handlers and tests, the two `catch (const std::regex_error& e)` around compiling a regex (`compileReplacements` rethrows it as a `std::runtime_error`, and `ParseMiscTokens` in pls logs it and returns no tokens), and the one around `ParseMiscTokens` in pls's `getAndCacheMiscTokensInFile`. No other exception types, except what `at()`, `stringSlice` and `std::string(n, ' ')` throw where Go panics (see "Containers and strings").
+At the two call sites that return `err` itself, write `throw *err;`.
+
+The only places that catch an exception are `main`, the callers listed above, pls's handlers, tests, the two `catch (const std::regex_error& e)` around compiling a regex (`compileReplacements` rethrows it as a `std::runtime_error`, and `ParseMiscTokens` in pls logs it and returns no tokens), and in pls, the one around `ParseMiscTokens` in `getAndCacheMiscTokensInFile` and those around poryscript's functions (see "Calling poryscript in pls"). No other exception types, except what `at()`, `stringSlice` and `std::string(n, ' ')` throw where Go panics (see "Containers and strings"), and the `std::logic_error` of a wrong `fmtSprintf` call.
 
 ## The lexer
 
@@ -278,21 +282,21 @@ The lexer no longer follows Go's: it works on bytes, not runes. The constructor 
 
 | Go | C++ |
 |---|---|
-| `fmt.Sprintf`, `fmt.Errorf` | `fmtSprintf(format, ...)`, a printf-style function marked `__attribute__((format(printf, 1, 2)))`. Copy Go's format string verbatim, so user-visible messages can be grepped in both codebases. Only the typos listed in the CHANGELOG of 4.0.0 are corrected. Pass strings as `.c_str()`; `-Werror=format` rejects a `std::string`. Go's `%v` on an int is `%d`. For `%s` on a slice, or `%q`, build the text Go would print. The only `%q`, in `chunk.renderStatements`, is written `\"%s\"` without escaping, because its argument is a token literal and the parser never produces a statement that reaches it. A `.c_str()` argument is cut off at its first NUL byte, which Go would print. |
+| `fmt.Sprintf`, `fmt.Errorf` | `fmtSprintf(format, ...)`, which takes `std::string`, `const char*`, `char` and integers as they are, never as `.c_str()`. Its verbs are `%s`, `%d`, `%02x` and `%%`. Copy Go's format string verbatim, so user-visible messages can be grepped in both codebases. Only the typos listed in the CHANGELOG of 4.0.0 are corrected. Always write the format as a literal in the call. An argument of any other type doesn't compile, but nothing checks the arguments against the format until the call runs, when a wrong number or type throws a `std::logic_error`. The test in `tests/fmtsprintf_test.cpp` counts the arguments of every call in `src/`, in pls too, and fails if a call's format is not a literal on the line of the call. It can't check their types, so every message needs a test that produces it. The exceptions are the few that no input can produce, each marked with an `// Unreachable: ` comment that says why, and those in `main.cpp`, which the test runner leaves out: run the tool to see them. Go's `%v` on an int is `%d`. For `%s` on a slice, or `%q`, build the text Go would print. The only `%q`, in `chunk.renderStatements`, is written `\"%s\"` without escaping, because its argument is a token literal and the parser never produces a statement that reaches it. A string is cut off at its first NUL byte, which Go would print. |
 | `strings.Split`, `SplitN`, `Join`, `Index`, `ReplaceAll`, `HasSuffix`, `ContainsAny`, `TrimLeft`, `TrimRight` | `stringsSplit` and so on. `stringsIndex` returns -1 on a miss, like Go. |
 | `strings.Repeat(" ", n)`, `sort.Ints` | `std::string(n, ' ')`, `std::sort`. For a negative `n`, Go panics and `std::string` throws a `std::length_error`. |
 | `utf8.DecodeRuneInString`, `RuneCountInString`, `RuneError`, `sb.WriteRune`, `string(r)` | `utf8DecodeRuneInString(s, offset)` returning `std::tuple<char32_t, int>`, `utf8RuneCountInString`, `utf8RuneError`, `utf8AppendRune(sb, r)`, `stringFromRune(r)` |
-| `strconv.ParseInt(s, 0, 64)` | `strconvParseInt(s)` returning `std::tuple<int64_t, std::string>`, with Go's base prefixes and error text. The one difference is an unprintable non-ASCII character in `s`, which Go escapes in the error; an INT token can't contain one. Where Go discards the error, write `std::tie(num, std::ignore) = ...`. |
+| `strconv.ParseInt(s, 0, 64)` | `strconvParseInt(s)` returning `std::tuple<int64_t, std::string>`, with Go's base prefixes and error text. The one difference is an unprintable non-ASCII character in `s`, which Go escapes in the error; an INT token can't contain one. Where Go discards the error, write `auto [num, err] = ...` and don't use `err`. |
 | `regexp` | `controlCodeRegex` is ported as a hand-written scan in `processControlCodes`, because libstdc++'s recursive matcher overflows the stack on a few thousand characters. User-supplied patterns (font config `textReplacements`) are compiled with `std::regex` in its default ECMAScript grammar; this replaces Go's RE2 syntax and is a recorded change (see REWRITE.md). `regexp.Compile`'s error is a `std::regex_error`, which `compileReplacements` catches and rethrows as a `std::runtime_error` with Go's message; the detail at the end differs between standard libraries. Matching is on bytes. `FindAllStringSubmatchIndex(s, -1)` and `ExpandString` are goutil's `regexpFindAllStringSubmatchIndex(re, s)` and `regexpExpandString(tmpl, src, match)`, which keep Go's rules for empty matches and `$1` templates, except that a name in a template is ASCII only. |
-| `json.Unmarshal` into a tagged struct | `json11::Json::parse`, then a hand-written `std::tuple<T, std::string> <Type>FromJson(const json11::Json& json)` next to the struct. It is PascalCase and declared in the header if used outside its file (`CommandConfigFromJson`). It looks up each tag name exactly, then ASCII case-insensitively (Go's rule) through goutil's `jsonField`. It returns an error when a field has the wrong JSON type, or a number isn't an integer or doesn't fit in an `int`; check `number_value()` before calling `int_value()`, which silently truncates and is undefined for a value out of range. A `null` field is left at its zero value, as in Go. As Go does, it records the first error and still fills in the other fields; goutil's `jsonCheckType` and `jsonInt` do the type checks that way. Recorded divergences: json11 can't tell `1.0` or `1e2` from an integer (Go rejects them), and JSON error texts differ from Go's. `tests/json11_test.cpp` records the json11 behaviour this relies on. |
-| `ioutil.ReadFile`, `ioutil.ReadAll`, `os.Create` | goutil's `ioutilReadFile(filename)` and `ioutilReadAll(f, name)`, and `std::fopen(filepath.c_str(), "w+b")`, which opens a file with the same flags as Go. Not `std::ifstream`/`std::ofstream`: they don't promise to set `errno`, and `bytes << file.rdbuf()` reads a directory as an empty file without reporting an error. Always open in binary mode. On `_WIN32`, `main` sets stdin, stdout and stderr to binary. |
+| `json.Unmarshal` into a tagged struct | `json11::Json::parse`, then a hand-written `T <Type>FromJson(const json11::Json& json)` next to the struct, which throws. It is PascalCase and declared in the header if used outside its file (`CommandConfigFromJson`). One for a nested struct is static and has a second parameter, `std::string& err`. It looks up each tag name exactly, then ASCII case-insensitively (Go's rule) through goutil's `jsonField`. It is an error when a field has the wrong JSON type, or a number isn't an integer or doesn't fit in an `int`; check `number_value()` before calling `int_value()`, which silently truncates and is undefined for a value out of range. A `null` field is left at its zero value, as in Go. As Go does, it records the first error and still fills in the other fields; goutil's `jsonCheckType` and `jsonInt` do the type checks that way. Recorded divergences: json11 can't tell `1.0` or `1e2` from an integer (Go rejects them), and JSON error texts differ from Go's. `tests/json11_test.cpp` records the json11 behaviour this relies on. |
+| `ioutil.ReadFile`, `ioutil.ReadAll`, `os.Create` | goutil's `ioutilReadFile(filename)` and `ioutilReadAll(f, name)`, which throw, and `std::fopen(filepath.c_str(), "w+b")`, which opens a file with the same flags as Go. Not `std::ifstream`/`std::ofstream`: they don't promise to set `errno`, and `bytes << file.rdbuf()` reads a directory as an empty file without reporting an error. Always open in binary mode. On `_WIN32`, `main` sets stdin, stdout and stderr to binary. |
 | `err.Error()` of an `*os.PathError` | `osPathError(op, path)`, called before anything else can change `errno`. The text matches Go's on Linux for every error poryscript is likely to meet, but it comes from the C library, so a few differ (`ESTALE` is `stale NFS file handle` in Go and `stale file handle` in glibc). On Windows, most differ. |
 | `flag` | goutil's `flagFlagSet`, declared as a local named `flag`, so that `flag.Bool("h", false, "...")` reads as in Go. The pointers it returns are `std::shared_ptr`. `flag.Var` with a `Set` method becomes `Func` with a lambda that calls it; the `String` method is dropped, because Go only uses it for the default value. `Parse` and `Usage` return text instead of printing it, and `parseOptions` prints it and exits, so that both can be tested. |
 | `fmt.Print`, `log.Printf` | `std::cout << output`, `std::cerr << fmtSprintf(...)` |
 
 ## Tests
 
-- One `tests/<name>_test.cpp` per Go test file, using doctest, plus tests for code with no Go counterpart (`json11_test.cpp`, `goutil_test.cpp`). `make check` builds and runs them all. Each Go `TestX` becomes `TEST_CASE("TestX")`, with the same name and order. A case with no Go counterpart goes after the ported ones, and its name has no `Test` prefix (`InvalidUtf8`). A test for a bug fixed after the port follows the same rule, and is named after the bug (`AndOrPrecedence`). In `goutil_test.cpp`, cases are named after the function they test. Test bodies are inside `namespace poryscript`. A row struct that a helper's declaration needs (`commandArgs`, `labelTest`) sits at the top of the file, above the `static` declarations.
+- One `tests/<name>_test.cpp` per Go test file, using doctest, plus tests for code with no Go counterpart (`json11_test.cpp`, `goutil_test.cpp`, `fmtsprintf_test.cpp`). `make check` builds and runs them all. Each Go `TestX` becomes `TEST_CASE("TestX")`, with the same name and order. A case with no Go counterpart goes after the ported ones, and its name has no `Test` prefix (`InvalidUtf8`). A test for a bug fixed after the port follows the same rule, and is named after the bug (`AndOrPrecedence`). In `goutil_test.cpp`, cases are named after the function they test. Test bodies are inside `namespace poryscript`. A row struct that a helper's declaration needs (`commandArgs`, `labelTest`) sits at the top of the file, above the `static` declarations.
 - `tests/main.cpp` is just `#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN` followed by `#include "doctest.h"`. That is the one `#define` outside `vendor/`. The only `#ifdef`s are `_WIN32` in `main.cpp`: one for the headers and one for the calls that set binary mode. A test whose expected text depends on the platform puts just that check in `#ifndef _WIN32`, with a looser check in the `#else`.
 - Tests run from the repo root, and fixture paths are rewritten relative to it (`"../font_config.json"` becomes `"font_config.json"`).
 - Fixture directories are listed with `std::filesystem`, sorted by filename, as Go's `os.ReadDir` does. Only tests use it, so building poryscript never needs the extra library (`-lstdc++fs`, `-lc++fs`) that GCC 8 and libc++ 8 want for it.
@@ -323,7 +327,7 @@ The language server lives in its own repo, with this one as a submodule at `pory
 - Every pointer field in `lsp` is a `std::optional<T>`. An unnamed struct type stays unnamed (`struct { ... } WorkspaceEdit;`), but `std::optional` needs a name, which is the field's plus `Struct`: `std::optional<HoverStruct> Hover;`. Set one with `x.Hover = TextDocumentClientCapabilities::HoverStruct();`; clang++ rejects `emplace()` for a struct nested in another.
 - A Go `/** */` comment that contains `/*` is written with `//`, because `-Wcomment` is an error under `STRICT=1`.
 - Poryscript headers are included by their plain name (`"lexer.h"`), in the same group as pls's own.
-- `tests/poryscript_test.cpp` has no Go counterpart, and is in `namespace poryscript`. It checks that the submodule is built and linked correctly. Poryscript's own tests are not run in pls.
+- `tests/poryscript_test.cpp` has no Go counterpart, and is in `namespace poryscript`. It checks that the submodule is built and linked correctly. Poryscript's own tests are not run in pls, except `fmtsprintf_test.cpp`, which pls's Makefile adds to check the calls in pls's `src/`.
 - `tests/session/` is the one subdirectory of `tests/`. It has no C++: scripts of client messages, and transcripts recorded from the Go server, never edited by hand. `.gitattributes` keeps git from changing their line endings. How to run and record them is in "Message loop (unit 5.4)" in REWRITE.md.
 
 - `github.com/sourcegraph/jsonrpc2` is a library, not a file of pls. The part the server uses is `src/jsonrpc2.h`/`.cpp`, in `poryscript::jsonrpc2`, whichever Go file it comes from. Types, methods and log texts keep the library's names, and comments are carried over. Interfaces with one implementation, options and unused functions are left out, and so is `Close`, in `StdioRWC` too, because the server never calls it. Because this file replaces a library instead of porting a file, it also has comments of its own: a doc comment on whatever the library doesn't have or does differently, saying what and why. `lsp/jsonrpc2.go` is a different file: `src/lsp_jsonrpc2.h`.
@@ -350,6 +354,10 @@ if (jsonrpc2::error err = connection->Call("poryscript/readfs", uri, content)) {
 - `Conn::handleRequests` does run other handlers, inside the current one. Its only permitted uses are in `onInitialized`: once before the `poryscript/getPoryscriptFiles` request, and in the loop over the files, before each file. The caller must hold no reference, pointer or iterator into the server's caches or settings across it, because those handlers change them.
 - The server's `handle` catches `const std::exception&` around all of its handlers, and returns `e.what()` as the error. `Conn` catches nothing. Two functions catch more closely: `validatePoryscriptFile`, which publishes the parser's error as a diagnostic, and `getAndCacheMiscTokensInFile`, so that one bad `symbolIncludes` expression doesn't disable completion.
 - Go's `nil` for `params` is `nullptr`.
+
+### Calling poryscript in pls
+
+poryscript's functions throw, and pls's return their error. `getAutovarCommands` turns the exception of `CommandConfigFromJson` into its `jsonrpc2::error`, because its caller ignores it, and `resolveConvertAll` skips a string that `ConvertString` can't convert. `resolveConvertSingle` catches nothing: `handle` sends the text of any exception to the client.
 
 ### The server in pls
 

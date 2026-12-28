@@ -18,14 +18,22 @@
 
 namespace poryscript {
 
+// doWhileChunks holds what emitScriptStatement needs to know about a do...while
+// statement: the jump to its body, and the chunks that 'break' and 'continue' go to.
+struct doWhileChunks {
+    std::shared_ptr<jump> branchJump;
+    int returnID = 0;
+    int headerID = 0;
+};
+
 static std::vector<const Statement*> statementPointers(const std::vector<std::unique_ptr<Statement>>& statements);
-static std::vector<std::shared_ptr<chunk>> keepLabelsAfterJump(int i, const chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter);
+static void keepLabelsAfterJump(int i, const chunk* curChunk, std::vector<std::shared_ptr<chunk>>& remainingChunks, int& chunkCounter);
 static conditionDestination createConditionDestination(int destinationChunk, const OperatorExpression* operatorExpression);
-static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>> createIfStatementChunks(const IfStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter);
-static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<chunk>, int> splitBooleanExpressionChunks(const BooleanExpression* expression, int& chunkCounter, int successChunkID, int failureChunkID, std::vector<std::shared_ptr<chunk>> remainingChunks, int firstID);
-static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, int> createWhileStatementChunks(const WhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter);
-static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, int, int> createDoWhileStatementChunks(const DoWhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter);
-static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, int> createSwitchStatementChunks(const SwitchStatement* stmt, int statementIndex, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter);
+static std::shared_ptr<jump> createIfStatementChunks(const IfStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>>& remainingChunks, int& chunkCounter);
+static std::shared_ptr<chunk> splitBooleanExpressionChunks(const BooleanExpression* expression, int& chunkCounter, int successChunkID, int failureChunkID, std::vector<std::shared_ptr<chunk>>& remainingChunks);
+static std::tuple<std::shared_ptr<jump>, int> createWhileStatementChunks(const WhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>>& remainingChunks, int& chunkCounter);
+static doWhileChunks createDoWhileStatementChunks(const DoWhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>>& remainingChunks, int& chunkCounter);
+static std::tuple<std::shared_ptr<jump>, int> createSwitchStatementChunks(const SwitchStatement* stmt, int statementIndex, chunk* curChunk, std::vector<std::shared_ptr<chunk>>& remainingChunks, int& chunkCounter);
 static void checkScriptLabels(const std::map<int, std::shared_ptr<chunk>>& chunks, const std::string& scriptName, const Program* program);
 static std::vector<int> optimizeChunkOrder(const std::map<int, std::shared_ptr<chunk>>& chunks);
 static bool shouldEmitLineMarkers(bool enableLineMarkers, const std::string& inputFilepath);
@@ -93,7 +101,8 @@ std::string Emitter::Emit() const
             continue;
         }
 
-        throw std::runtime_error(fmtSprintf("could not emit unrecognized top-level statement '%s'", stmt->TokenLiteral().c_str()));
+        // Unreachable: the parser makes no other top-level statements.
+        throw std::runtime_error(fmtSprintf("could not emit unrecognized top-level statement '%s'", stmt->TokenLiteral()));
     }
 
     for (int j = 0; j < int(program->Texts.size()); j++) {
@@ -112,17 +121,17 @@ std::string Emitter::emitMapScriptStatement(const MapScriptsStatement* mapScript
 {
     std::string sb;
     if (mapScriptStmt->Scope == GLOBAL) {
-        sb += fmtSprintf("%s::\n", mapScriptStmt->Name.Value.c_str());
+        sb += fmtSprintf("%s::\n", mapScriptStmt->Name.Value);
     } else {
-        sb += fmtSprintf("%s:\n", mapScriptStmt->Name.Value.c_str());
+        sb += fmtSprintf("%s:\n", mapScriptStmt->Name.Value);
     }
     for (const MapScript& mapScript : mapScriptStmt->MapScripts) {
         tryEmitLineMarker(sb, mapScript.Type, enableLineMarkers, inputFilepath);
-        sb += fmtSprintf("\tmap_script %s, %s\n", mapScript.Type.Literal.c_str(), mapScript.Name.c_str());
+        sb += fmtSprintf("\tmap_script %s, %s\n", mapScript.Type.Literal, mapScript.Name);
     }
     for (const TableMapScript& tableMapScript : mapScriptStmt->TableMapScripts) {
         tryEmitLineMarker(sb, tableMapScript.Type, enableLineMarkers, inputFilepath);
-        sb += fmtSprintf("\tmap_script %s, %s\n", tableMapScript.Type.Literal.c_str(), tableMapScript.Name.c_str());
+        sb += fmtSprintf("\tmap_script %s, %s\n", tableMapScript.Type.Literal, tableMapScript.Name);
     }
     sb += "\t.byte 0\n\n";
 
@@ -133,10 +142,10 @@ std::string Emitter::emitMapScriptStatement(const MapScriptsStatement* mapScript
         }
     }
     for (const TableMapScript& tableMapScript : mapScriptStmt->TableMapScripts) {
-        sb += fmtSprintf("%s:\n", tableMapScript.Name.c_str());
+        sb += fmtSprintf("%s:\n", tableMapScript.Name);
         for (const TableMapScriptEntry& scriptEntry : tableMapScript.Entries) {
             tryEmitLineMarker(sb, scriptEntry.Condition, enableLineMarkers, inputFilepath);
-            sb += fmtSprintf("\tmap_script_2 %s, %s, %s\n", scriptEntry.Condition.Literal.c_str(), scriptEntry.Comparison.c_str(), scriptEntry.Name.c_str());
+            sb += fmtSprintf("\tmap_script_2 %s, %s, %s\n", scriptEntry.Condition.Literal, scriptEntry.Comparison, scriptEntry.Name);
         }
         sb += "\t.2byte 0\n\n";
         for (const TableMapScriptEntry& scriptEntry : tableMapScript.Entries) {
@@ -161,7 +170,7 @@ static std::vector<const Statement*> statementPointers(const std::vector<std::un
 
 // Go drops everything after a jump, so a label there is never defined. This keeps the
 // statements from the first one that is or contains a label, and still drops the rest.
-static std::vector<std::shared_ptr<chunk>> keepLabelsAfterJump(int i, const chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter)
+static void keepLabelsAfterJump(int i, const chunk* curChunk, std::vector<std::shared_ptr<chunk>>& remainingChunks, int& chunkCounter)
 {
     for (int j = i + 1; j < int(curChunk->statements.size()); j++) {
         std::vector<const Statement*> stmts = curChunk->statements[j]->AllChildren();
@@ -170,11 +179,10 @@ static std::vector<std::shared_ptr<chunk>> keepLabelsAfterJump(int i, const chun
             if (dynamic_cast<const LabelStatement*>(stmt) != nullptr) {
                 chunkCounter++;
                 remainingChunks.push_back(curChunk->createPostLogicChunk(chunkCounter, j - 1));
-                return remainingChunks;
+                return;
             }
         }
     }
-    return remainingChunks;
 }
 
 std::string Emitter::emitScriptStatement(const ScriptStatement* scriptStmt, const std::set<std::string>& textLabels) const
@@ -240,8 +248,7 @@ std::string Emitter::emitScriptStatement(const ScriptStatement* scriptStmt, cons
 
         // Create new chunks from if statement blocks.
         if (auto* stmt = dynamic_cast<const IfStatement*>(curChunk->statements[i])) {
-            auto [newRemainingChunks, ifBranch] = createIfStatementChunks(stmt, i, curChunk.get(), remainingChunks, chunkCounter);
-            remainingChunks = newRemainingChunks;
+            std::shared_ptr<jump> ifBranch = createIfStatementChunks(stmt, i, curChunk.get(), remainingChunks, chunkCounter);
             auto completeChunk = std::make_shared<chunk>();
             completeChunk->id = curChunk->id;
             completeChunk->returnID = curChunk->returnID;
@@ -249,8 +256,7 @@ std::string Emitter::emitScriptStatement(const ScriptStatement* scriptStmt, cons
             completeChunk->branchBehavior = ifBranch;
             finalChunks[completeChunk->id] = completeChunk;
         } else if (auto* stmt = dynamic_cast<const WhileStatement*>(curChunk->statements[i])) {
-            auto [newRemainingChunks, branchJump, returnID] = createWhileStatementChunks(stmt, i, curChunk.get(), remainingChunks, chunkCounter);
-            remainingChunks = newRemainingChunks;
+            auto [branchJump, returnID] = createWhileStatementChunks(stmt, i, curChunk.get(), remainingChunks, chunkCounter);
             auto completeChunk = std::make_shared<chunk>();
             completeChunk->id = curChunk->id;
             completeChunk->returnID = curChunk->returnID;
@@ -260,23 +266,22 @@ std::string Emitter::emitScriptStatement(const ScriptStatement* scriptStmt, cons
             breakStatementReturnChunks[stmt] = returnID;
             breakStatementOriginChunks[stmt] = branchJump->destChunkID;
         } else if (auto* stmt = dynamic_cast<const DoWhileStatement*>(curChunk->statements[i])) {
-            auto [newRemainingChunks, branchJump, returnID, headerID] = createDoWhileStatementChunks(stmt, i, curChunk.get(), remainingChunks, chunkCounter);
-            remainingChunks = newRemainingChunks;
+            doWhileChunks chunks = createDoWhileStatementChunks(stmt, i, curChunk.get(), remainingChunks, chunkCounter);
             auto completeChunk = std::make_shared<chunk>();
             completeChunk->id = curChunk->id;
             completeChunk->returnID = curChunk->returnID;
             completeChunk->statements = std::vector<const Statement*>(curChunk->statements.begin(), curChunk->statements.begin() + i);
-            completeChunk->branchBehavior = branchJump;
+            completeChunk->branchBehavior = chunks.branchJump;
             finalChunks[completeChunk->id] = completeChunk;
-            breakStatementReturnChunks[stmt] = returnID;
-            // Go uses branchJump->destChunkID here, so 'continue' skips the loop's condition.
-            breakStatementOriginChunks[stmt] = headerID;
+            breakStatementReturnChunks[stmt] = chunks.returnID;
+            // Go uses chunks.branchJump->destChunkID here, so 'continue' skips the loop's condition.
+            breakStatementOriginChunks[stmt] = chunks.headerID;
         } else if (auto* stmt = dynamic_cast<const BreakStatement*>(curChunk->statements[i])) {
             auto it = breakStatementReturnChunks.find(stmt->ScopeStatment);
             if (it == breakStatementReturnChunks.end()) {
                 throw std::runtime_error("could not emit 'break' statement because its return point is unknown");
             }
-            remainingChunks = keepLabelsAfterJump(i, curChunk.get(), remainingChunks, chunkCounter);
+            keepLabelsAfterJump(i, curChunk.get(), remainingChunks, chunkCounter);
             int destChunkID = it->second;
             auto completeChunk = std::make_shared<chunk>();
             completeChunk->id = curChunk->id;
@@ -291,7 +296,7 @@ std::string Emitter::emitScriptStatement(const ScriptStatement* scriptStmt, cons
             if (it == breakStatementOriginChunks.end()) {
                 throw std::runtime_error("could not emit 'continue' statement because its return point is unknown");
             }
-            remainingChunks = keepLabelsAfterJump(i, curChunk.get(), remainingChunks, chunkCounter);
+            keepLabelsAfterJump(i, curChunk.get(), remainingChunks, chunkCounter);
             int destChunkID = it->second;
             auto completeChunk = std::make_shared<chunk>();
             completeChunk->id = curChunk->id;
@@ -302,8 +307,7 @@ std::string Emitter::emitScriptStatement(const ScriptStatement* scriptStmt, cons
             completeChunk->branchBehavior = newBreakContext;
             finalChunks[completeChunk->id] = completeChunk;
         } else if (auto* stmt = dynamic_cast<const SwitchStatement*>(curChunk->statements[i])) {
-            auto [newRemainingChunks, branchJump, returnID] = createSwitchStatementChunks(stmt, i, curChunk.get(), remainingChunks, chunkCounter);
-            remainingChunks = newRemainingChunks;
+            auto [branchJump, returnID] = createSwitchStatementChunks(stmt, i, curChunk.get(), remainingChunks, chunkCounter);
             auto completeChunk = std::make_shared<chunk>();
             completeChunk->id = curChunk->id;
             completeChunk->returnID = curChunk->returnID;
@@ -332,10 +336,9 @@ static conditionDestination createConditionDestination(int destinationChunk, con
     return newConditionDestination;
 }
 
-static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>> createIfStatementChunks(const IfStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter)
+static std::shared_ptr<jump> createIfStatementChunks(const IfStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>>& remainingChunks, int& chunkCounter)
 {
-    int returnID = 0;
-    std::tie(remainingChunks, returnID) = curChunk->splitChunkForBranch(i, chunkCounter, remainingChunks);
+    int returnID = curChunk->splitChunkForBranch(i, chunkCounter, remainingChunks);
 
     chunkCounter++;
     auto consequenceChunk = std::make_shared<chunk>();
@@ -371,31 +374,33 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>> cr
         for (int i = int(elifChunks.size()) - 1; i >= 0; i--) {
             if (i == int(elifChunks.size()) - 1) {
                 if (elseChunk != nullptr) {
-                    std::tie(remainingChunks, std::ignore, prevElifEntryID) = splitBooleanExpressionChunks(stmt->ElifConsequences[i]->Expression.get(), chunkCounter, elifChunks[i]->id, elseChunk->id, remainingChunks, -1);
+                    prevElifEntryID = splitBooleanExpressionChunks(stmt->ElifConsequences[i]->Expression.get(), chunkCounter, elifChunks[i]->id, elseChunk->id, remainingChunks)->id;
                 } else {
-                    std::tie(remainingChunks, std::ignore, prevElifEntryID) = splitBooleanExpressionChunks(stmt->ElifConsequences[i]->Expression.get(), chunkCounter, elifChunks[i]->id, returnID, remainingChunks, -1);
+                    prevElifEntryID = splitBooleanExpressionChunks(stmt->ElifConsequences[i]->Expression.get(), chunkCounter, elifChunks[i]->id, returnID, remainingChunks)->id;
                 }
             } else {
-                std::tie(remainingChunks, std::ignore, prevElifEntryID) = splitBooleanExpressionChunks(stmt->ElifConsequences[i]->Expression.get(), chunkCounter, elifChunks[i]->id, prevElifEntryID, remainingChunks, -1);
+                prevElifEntryID = splitBooleanExpressionChunks(stmt->ElifConsequences[i]->Expression.get(), chunkCounter, elifChunks[i]->id, prevElifEntryID, remainingChunks)->id;
             }
         }
     }
 
     int initialEntryChunkID = 0;
     if (!elifChunks.empty()) {
-        std::tie(remainingChunks, std::ignore, initialEntryChunkID) = splitBooleanExpressionChunks(stmt->Consequence->Expression.get(), chunkCounter, consequenceChunk->id, prevElifEntryID, remainingChunks, -1);
+        initialEntryChunkID = splitBooleanExpressionChunks(stmt->Consequence->Expression.get(), chunkCounter, consequenceChunk->id, prevElifEntryID, remainingChunks)->id;
     } else if (elseChunk != nullptr) {
-        std::tie(remainingChunks, std::ignore, initialEntryChunkID) = splitBooleanExpressionChunks(stmt->Consequence->Expression.get(), chunkCounter, consequenceChunk->id, elseChunk->id, remainingChunks, -1);
+        initialEntryChunkID = splitBooleanExpressionChunks(stmt->Consequence->Expression.get(), chunkCounter, consequenceChunk->id, elseChunk->id, remainingChunks)->id;
     } else {
-        std::tie(remainingChunks, std::ignore, initialEntryChunkID) = splitBooleanExpressionChunks(stmt->Consequence->Expression.get(), chunkCounter, consequenceChunk->id, returnID, remainingChunks, -1);
+        initialEntryChunkID = splitBooleanExpressionChunks(stmt->Consequence->Expression.get(), chunkCounter, consequenceChunk->id, returnID, remainingChunks)->id;
     }
 
     auto newJump = std::make_shared<jump>();
     newJump->destChunkID = initialEntryChunkID;
-    return {remainingChunks, newJump};
+    return newJump;
 }
 
-static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<chunk>, int> splitBooleanExpressionChunks(const BooleanExpression* expression, int& chunkCounter, int successChunkID, int failureChunkID, std::vector<std::shared_ptr<chunk>> remainingChunks, int firstID)
+// splitBooleanExpressionChunks adds the chunks that evaluate expression, and returns
+// the one to start at.
+static std::shared_ptr<chunk> splitBooleanExpressionChunks(const BooleanExpression* expression, int& chunkCounter, int successChunkID, int failureChunkID, std::vector<std::shared_ptr<chunk>>& remainingChunks)
 {
     if (auto* operatorExpression = dynamic_cast<const OperatorExpression*>(expression)) {
         conditionDestination dest = createConditionDestination(successChunkID, operatorExpression);
@@ -408,10 +413,7 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<chunk>, i
         newLeafExpressionBranch->preambleStatement = operatorExpression->PreambleStatement.get();
         newChunk->branchBehavior = newLeafExpressionBranch;
         remainingChunks.push_back(newChunk);
-        if (firstID == -1) {
-            firstID = newChunk->id;
-        }
-        return {remainingChunks, newChunk, firstID};
+        return newChunk;
     }
 
     if (auto* binaryExpression = dynamic_cast<const BinaryExpression*>(expression)) {
@@ -419,39 +421,34 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<chunk>, i
             chunkCounter++;
             auto successChunk = std::make_shared<chunk>();
             successChunk->id = chunkCounter;
-            std::shared_ptr<chunk> linkChunk;
-            std::shared_ptr<chunk> leftLink;
-            std::tie(remainingChunks, leftLink, firstID) = splitBooleanExpressionChunks(binaryExpression->Left.get(), chunkCounter, successChunk->id, failureChunkID, remainingChunks, firstID);
-            std::tie(remainingChunks, linkChunk, firstID) = splitBooleanExpressionChunks(binaryExpression->Right.get(), chunkCounter, successChunkID, failureChunkID, remainingChunks, firstID);
+            std::shared_ptr<chunk> leftLink = splitBooleanExpressionChunks(binaryExpression->Left.get(), chunkCounter, successChunk->id, failureChunkID, remainingChunks);
+            std::shared_ptr<chunk> linkChunk = splitBooleanExpressionChunks(binaryExpression->Right.get(), chunkCounter, successChunkID, failureChunkID, remainingChunks);
             auto newJump = std::make_shared<jump>();
             newJump->destChunkID = linkChunk->id;
             successChunk->branchBehavior = newJump;
             remainingChunks.push_back(successChunk);
-            return {remainingChunks, leftLink, firstID};
+            return leftLink;
         } else if (binaryExpression->Operator == OR) {
             chunkCounter++;
             auto failChunk = std::make_shared<chunk>();
             failChunk->id = chunkCounter;
-            std::shared_ptr<chunk> linkChunk;
-            std::shared_ptr<chunk> leftLink;
-            std::tie(remainingChunks, leftLink, firstID) = splitBooleanExpressionChunks(binaryExpression->Left.get(), chunkCounter, successChunkID, failChunk->id, remainingChunks, firstID);
-            std::tie(remainingChunks, linkChunk, firstID) = splitBooleanExpressionChunks(binaryExpression->Right.get(), chunkCounter, successChunkID, failureChunkID, remainingChunks, firstID);
+            std::shared_ptr<chunk> leftLink = splitBooleanExpressionChunks(binaryExpression->Left.get(), chunkCounter, successChunkID, failChunk->id, remainingChunks);
+            std::shared_ptr<chunk> linkChunk = splitBooleanExpressionChunks(binaryExpression->Right.get(), chunkCounter, successChunkID, failureChunkID, remainingChunks);
             auto newJump = std::make_shared<jump>();
             newJump->destChunkID = linkChunk->id;
             failChunk->branchBehavior = newJump;
             remainingChunks.push_back(failChunk);
-            return {remainingChunks, leftLink, firstID};
+            return leftLink;
         }
     }
 
-    return {remainingChunks, nullptr, firstID};
+    throw std::runtime_error("could not emit unrecognized boolean expression");
 }
 
-static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, int> createWhileStatementChunks(const WhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter)
+static std::tuple<std::shared_ptr<jump>, int> createWhileStatementChunks(const WhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>>& remainingChunks, int& chunkCounter)
 {
 
-    int returnID = 0;
-    std::tie(remainingChunks, returnID) = curChunk->splitChunkForBranch(i, chunkCounter, remainingChunks);
+    int returnID = curChunk->splitChunkForBranch(i, chunkCounter, remainingChunks);
 
     chunkCounter++;
     auto headerChunk = std::make_shared<chunk>();
@@ -470,8 +467,7 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, in
         newJump->destChunkID = consequenceChunk->id;
         headerChunk->branchBehavior = newJump;
     } else {
-        int entryChunkID = 0;
-        std::tie(remainingChunks, std::ignore, entryChunkID) = splitBooleanExpressionChunks(stmt->Consequence->Expression.get(), chunkCounter, consequenceChunk->id, returnID, remainingChunks, -1);
+        int entryChunkID = splitBooleanExpressionChunks(stmt->Consequence->Expression.get(), chunkCounter, consequenceChunk->id, returnID, remainingChunks)->id;
         auto newJump = std::make_shared<jump>();
         newJump->destChunkID = entryChunkID;
         headerChunk->branchBehavior = newJump;
@@ -481,13 +477,12 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, in
 
     auto newJump = std::make_shared<jump>();
     newJump->destChunkID = headerChunk->id;
-    return {remainingChunks, newJump, returnID};
+    return {newJump, returnID};
 }
 
-static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, int, int> createDoWhileStatementChunks(const DoWhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter)
+static doWhileChunks createDoWhileStatementChunks(const DoWhileStatement* stmt, int i, chunk* curChunk, std::vector<std::shared_ptr<chunk>>& remainingChunks, int& chunkCounter)
 {
-    int returnID = 0;
-    std::tie(remainingChunks, returnID) = curChunk->splitChunkForBranch(i, chunkCounter, remainingChunks);
+    int returnID = curChunk->splitChunkForBranch(i, chunkCounter, remainingChunks);
 
     chunkCounter++;
     auto headerChunk = std::make_shared<chunk>();
@@ -500,8 +495,7 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, in
     consequenceChunk->returnID = headerChunk->id;
     consequenceChunk->statements = statementPointers(stmt->Consequence->Body->Statements);
 
-    int entryChunkID = 0;
-    std::tie(remainingChunks, std::ignore, entryChunkID) = splitBooleanExpressionChunks(stmt->Consequence->Expression.get(), chunkCounter, consequenceChunk->id, returnID, remainingChunks, -1);
+    int entryChunkID = splitBooleanExpressionChunks(stmt->Consequence->Expression.get(), chunkCounter, consequenceChunk->id, returnID, remainingChunks)->id;
     {
         auto newJump = std::make_shared<jump>();
         newJump->destChunkID = entryChunkID;
@@ -512,13 +506,16 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, in
 
     auto newJump = std::make_shared<jump>();
     newJump->destChunkID = consequenceChunk->id;
-    return {remainingChunks, newJump, returnID, headerChunk->id};
+    doWhileChunks chunks;
+    chunks.branchJump = newJump;
+    chunks.returnID = returnID;
+    chunks.headerID = headerChunk->id;
+    return chunks;
 }
 
-static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, int> createSwitchStatementChunks(const SwitchStatement* stmt, int statementIndex, chunk* curChunk, std::vector<std::shared_ptr<chunk>> remainingChunks, int& chunkCounter)
+static std::tuple<std::shared_ptr<jump>, int> createSwitchStatementChunks(const SwitchStatement* stmt, int statementIndex, chunk* curChunk, std::vector<std::shared_ptr<chunk>>& remainingChunks, int& chunkCounter)
 {
-    int returnID = 0;
-    std::tie(remainingChunks, returnID) = curChunk->splitChunkForBranch(statementIndex, chunkCounter, remainingChunks);
+    int returnID = curChunk->splitChunkForBranch(statementIndex, chunkCounter, remainingChunks);
 
     chunkCounter++;
     auto switchChunk = std::make_shared<chunk>();
@@ -600,7 +597,7 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, in
             if (branchCases.empty() && !processedDefaultCase) {
                 auto newJump = std::make_shared<jump>();
                 newJump->destChunkID = switchChunk->id;
-                return {remainingChunks, newJump, returnID};
+                return {newJump, returnID};
             }
             if (processedDefaultCase) {
                 // Go leaves this case out, so its value runs the default case.
@@ -633,7 +630,7 @@ static std::tuple<std::vector<std::shared_ptr<chunk>>, std::shared_ptr<jump>, in
     switchChunk->branchBehavior = branchBehavior;
     auto newJump = std::make_shared<jump>();
     newJump->destChunkID = switchChunk->id;
-    return {remainingChunks, newJump, returnID};
+    return {newJump, returnID};
 }
 
 // Throws a ParseError for the first label, in source order, that repeats an earlier label of
@@ -671,10 +668,10 @@ static void checkScriptLabels(const std::map<int, std::shared_ptr<chunk>>& chunk
     for (const LabelStatement* labelStmt : labelStmts) {
         const std::string& name = labelStmt->Name.Value;
         if (movementLabels.count(name) > 0) {
-            throw NewParseError(labelStmt->Token, fmtSprintf("duplicate movement label '%s'. Choose a unique label that won't clash with the auto-generated movement labels", name.c_str()));
+            throw NewParseError(labelStmt->Token, fmtSprintf("duplicate movement label '%s'. Choose a unique label that won't clash with the auto-generated movement labels", name));
         }
         if (!userLabels.insert(name).second) {
-            throw NewParseError(labelStmt->Token, fmtSprintf("duplicate script label '%s'. Choose a unique label that won't clash with the auto-generated script labels", name.c_str()));
+            throw NewParseError(labelStmt->Token, fmtSprintf("duplicate script label '%s'. Choose a unique label that won't clash with the auto-generated script labels", name));
         }
     }
 }
@@ -794,7 +791,7 @@ static bool shouldEmitLineMarkers(bool enableLineMarkers, const std::string& inp
 
 static void emitLineMarker(std::string& sb, int lineNumber, const std::string& inputFilepath)
 {
-    sb += fmtSprintf("# %d \"%s\"\n", lineNumber, stringsReplaceAll(inputFilepath, "\\", "\\\\").c_str());
+    sb += fmtSprintf("# %d \"%s\"\n", lineNumber, stringsReplaceAll(inputFilepath, "\\", "\\\\"));
 }
 
 void tryEmitLineMarker(std::string& sb, const Token& tok, bool enableLineMarkers, const std::string& inputFilepath)
@@ -809,9 +806,9 @@ std::string Emitter::emitText(const Text& text) const
 {
     std::string sb;
     if (text.IsGlobal) {
-        sb += fmtSprintf("%s::\n", text.Name.c_str());
+        sb += fmtSprintf("%s::\n", text.Name);
     } else {
-        sb += fmtSprintf("%s:\n", text.Name.c_str());
+        sb += fmtSprintf("%s:\n", text.Name);
     }
     tryEmitLineMarker(sb, text.Token, enableLineMarkers, inputFilepath);
     std::vector<std::string> lines = stringsSplit(text.Value, "\n");
@@ -820,7 +817,7 @@ std::string Emitter::emitText(const Text& text) const
         if (!text.StringType.empty()) {
             directive = text.StringType;
         }
-        sb += fmtSprintf("\t.%s \"%s\"\n", directive.c_str(), line.c_str());
+        sb += fmtSprintf("\t.%s \"%s\"\n", directive, line);
     }
     return sb;
 }
@@ -833,10 +830,10 @@ std::string Emitter::emitRawStatement(const RawStatement* rawStmt) const
         for (int i = 0; i < int(lines.size()); i++) {
             const std::string& line = lines[i];
             emitLineMarker(sb, rawStmt->Token.LineNumber + i, inputFilepath);
-            sb += fmtSprintf("%s\n", line.c_str());
+            sb += fmtSprintf("%s\n", line);
         }
     } else {
-        sb += fmtSprintf("%s\n", rawStmt->Value.c_str());
+        sb += fmtSprintf("%s\n", rawStmt->Value);
     }
     return sb;
 }
@@ -847,18 +844,18 @@ std::string Emitter::emitMovementStatement(const MovementStatement* movementStmt
     std::string sb;
     tryEmitLineMarker(sb, movementStmt->Token, enableLineMarkers, inputFilepath);
     if (movementStmt->Scope == GLOBAL) {
-        sb += fmtSprintf("%s::\n", movementStmt->Name.Value.c_str());
+        sb += fmtSprintf("%s::\n", movementStmt->Name.Value);
     } else {
-        sb += fmtSprintf("%s:\n", movementStmt->Name.Value.c_str());
+        sb += fmtSprintf("%s:\n", movementStmt->Name.Value);
     }
     for (const Token& cmd : movementStmt->MovementCommands) {
         tryEmitLineMarker(sb, cmd, enableLineMarkers, inputFilepath);
-        sb += fmtSprintf("\t%s\n", cmd.Literal.c_str());
+        sb += fmtSprintf("\t%s\n", cmd.Literal);
         if (cmd.Literal == terminator) {
             return sb;
         }
     }
-    sb += fmtSprintf("\t%s\n", terminator.c_str());
+    sb += fmtSprintf("\t%s\n", terminator);
     return sb;
 }
 
@@ -869,9 +866,9 @@ std::string Emitter::emitMartStatement(const MartStatement* martStmt) const
     sb += "\t.align 2\n";
     tryEmitLineMarker(sb, martStmt->Token, enableLineMarkers, inputFilepath);
     if (martStmt->Scope == GLOBAL) {
-        sb += fmtSprintf("%s::\n", martStmt->Name.Value.c_str());
+        sb += fmtSprintf("%s::\n", martStmt->Name.Value);
     } else {
-        sb += fmtSprintf("%s:\n", martStmt->Name.Value.c_str());
+        sb += fmtSprintf("%s:\n", martStmt->Name.Value);
     }
     for (int i = 0; i < int(martStmt->Items.size()); i++) {
         const std::string& item = martStmt->Items[i];
@@ -879,9 +876,9 @@ std::string Emitter::emitMartStatement(const MartStatement* martStmt) const
             break;
         }
         tryEmitLineMarker(sb, martStmt->TokenItems[i], enableLineMarkers, inputFilepath);
-        sb += fmtSprintf("\t.2byte %s\n", item.c_str());
+        sb += fmtSprintf("\t.2byte %s\n", item);
     }
-    sb += fmtSprintf("\t.2byte %s\n", terminator.c_str());
+    sb += fmtSprintf("\t.2byte %s\n", terminator);
     return sb;
 }
 

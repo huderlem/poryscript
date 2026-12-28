@@ -2,7 +2,6 @@
 
 #include <stdexcept>
 #include <string>
-#include <tuple>
 #include <vector>
 
 #include "goutil.h"
@@ -30,10 +29,9 @@ static void checkUtf8(const std::string& input)
 {
     int lineNumber = 1;
     int lineStart = 0;
-    int size = 0;
-    for (int i = 0; i < int(input.size()); i += size) {
-        char32_t r = 0;
-        std::tie(r, size) = utf8DecodeRuneInString(input, i);
+    int i = 0;
+    while (i < int(input.size())) {
+        auto [r, size] = utf8DecodeRuneInString(input, i);
         if (r == utf8RuneError) {
             throw std::runtime_error(fmtSprintf("Unable to parse invalid UTF-8 character on line %d and character %d", lineNumber, i - lineStart));
         }
@@ -41,6 +39,7 @@ static void checkUtf8(const std::string& input)
             lineNumber++;
             lineStart = i + 1;
         }
+        i += size;
     }
 }
 

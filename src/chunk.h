@@ -4,7 +4,6 @@
 #include <memory>
 #include <set>
 #include <string>
-#include <tuple>
 #include <vector>
 
 #include "ast.h"
@@ -26,7 +25,7 @@ struct chunk {
     void renderStatements(std::string& sb, const std::set<std::string>& chunkLabels, const std::set<std::string>& textLabels, bool enableLineMarkers, const std::string& inputFilepath) const;
     bool renderBranching(const std::string& scriptName, std::string& sb, int nextChunkID, const std::function<void(int)>& registerJumpChunk, bool enableLineMarkers, const std::string& inputFilepath) const;
     std::string getTerminatorCommand() const;
-    std::tuple<std::vector<std::shared_ptr<chunk>>, int> splitChunkForBranch(int statementIndex, int& chunkCounter, std::vector<std::shared_ptr<chunk>> remainingChunks);
+    int splitChunkForBranch(int statementIndex, int& chunkCounter, std::vector<std::shared_ptr<chunk>>& remainingChunks);
     bool isLastStatement(int statementIndex) const;
     std::shared_ptr<chunk> createPostLogicChunk(int id, int lastStatementIndex) const;
 };

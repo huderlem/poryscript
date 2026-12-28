@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -1265,7 +1266,7 @@ static void runParseErrorFixture(const std::string& dir)
     std::map<std::string, bool> files;
     for (const std::filesystem::directory_entry& entry : entries) {
         std::string name = entry.path().filename().string();
-        REQUIRE_MESSAGE((name == "input.pory" || name == "expected_error.txt"), fmtSprintf("unexpected file %s in case directory", name.c_str()));
+        REQUIRE_MESSAGE((name == "input.pory" || name == "expected_error.txt"), fmtSprintf("unexpected file %s in case directory", name));
         files[name] = true;
     }
     REQUIRE_MESSAGE(files["input.pory"], "case has no input.pory");
@@ -1280,9 +1281,9 @@ static void runParseErrorFixture(const std::string& dir)
     Parser p(Lexer(readFixture(dir, "input.pory")), newCommandConfig, "font_config.json", "", 0, {});
     try {
         p.ParseProgram();
-        FAIL_CHECK(fmtSprintf("expected error '%s', but no error occurred", expected.Message.c_str()));
+        FAIL_CHECK(fmtSprintf("expected error '%s', but no error occurred", expected.Message));
     } catch (const ParseError& parseErr) {
-        std::string expectedText = fmtSprintf("line %d: %s", expected.LineNumberStart, expected.Message.c_str());
+        std::string expectedText = fmtSprintf("line %d: %s", expected.LineNumberStart, expected.Message);
         CHECK(std::string(parseErr.what()) == expectedText);
         CHECK(parseErr.Message == expected.Message);
         struct positionRow {
@@ -1359,7 +1360,7 @@ static ParseError parseExpectedError(const std::string& text)
     }
     REQUIRE_MESSAGE(seen["message"], "expected_error.txt: missing key 'message'");
     for (const positionRow& position : positions) {
-        REQUIRE_MESSAGE(seen[position.key], fmtSprintf("expected_error.txt: missing key '%s'", position.key.c_str()));
+        REQUIRE_MESSAGE(seen[position.key], fmtSprintf("expected_error.txt: missing key '%s'", position.key));
     }
     return NewRangeParseError(tok1, tok2, message);
 }
@@ -1385,7 +1386,7 @@ text MyText {
     Parser p = NewLintParser(Lexer(input), CommandConfig(), "font_config.json", testFontID, 100);
     std::unique_ptr<Program> program = p.ParseProgram();
     REQUIRE(program->Warnings.size() != 0);
-    CHECK_MESSAGE(stringsIndex(program->Warnings[0].Message, "exceeds maximum width") != -1, fmtSprintf("expected warning message about exceeding width, got: %s", program->Warnings[0].Message.c_str()));
+    CHECK_MESSAGE(stringsIndex(program->Warnings[0].Message, "exceeds maximum width") != -1, fmtSprintf("expected warning message about exceeding width, got: %s", program->Warnings[0].Message));
 }
 
 TEST_CASE("TestTextLineWidthNoWarningWhenWithinLimit")
@@ -1605,10 +1606,10 @@ static void runParseErrorTests(const std::vector<parseErrorTest>& tests, const s
         Parser p(Lexer(tt.input), CommandConfig(), "font_config.json", defaultFontID, 0, {});
         try {
             p.ParseProgram();
-            FAIL_CHECK(fmtSprintf("expected error '%s', but no error occurred", tt.expectedMessage.c_str()));
+            FAIL_CHECK(fmtSprintf("expected error '%s', but no error occurred", tt.expectedMessage));
         } catch (const ParseError& e) {
             CHECK(e.Message == tt.expectedMessage);
-            CHECK(std::string(e.what()) == fmtSprintf("line %d: %s", tt.expectedLineStart, tt.expectedMessage.c_str()));
+            CHECK(std::string(e.what()) == fmtSprintf("line %d: %s", tt.expectedLineStart, tt.expectedMessage));
             CHECK(e.LineNumberStart == tt.expectedLineStart);
             CHECK(e.LineNumberEnd == tt.expectedLineEnd);
             CHECK(e.CharStart == tt.expectedCharStart);
@@ -1996,6 +1997,67 @@ TEST_CASE("PoryswitchBracesInMoves")
         REQUIRE(program->TopLevelStatements.size() == 3);
         testMovement(program->TopLevelStatements[1].get(), "M", tt.expected);
         testMovement(program->TopLevelStatements[2].get(), "S_Movement_0", tt.expected);
+    }
+}
+
+// Nothing in the Go tests checks these messages.
+TEST_CASE("PoryswitchErrors")
+{
+    struct test {
+        std::string input;
+        std::string want;
+    };
+    std::vector<test> tests = {
+        {"script S { poryswitch 5 }", "line 1: expected opening parenthesis for poryswitch value. Got '5' instead"},
+        {"script S { poryswitch(5) }", "line 1: expected poryswitch identifier value. Got '5' instead"},
+        {"script S { poryswitch(X) }", "line 1: no poryswitch for 'X' was specified with the '-s' option"},
+        {"script S { poryswitch(V 5) }", "line 1: expected closing parenthesis for poryswitch value. Got '5' instead"},
+        {"script S { poryswitch(V) 5 }", "line 1: expected opening curly brace for poryswitch statement. Got '5' instead"},
+        {R"(text T { poryswitch(V) { "a" } })", "line 1: invalid poryswitch case 'a'. Expected a simple identifier"},
+        {R"(text T { poryswitch(V) { A { "a" "b" ascii } } })", "line 1: missing closing curly brace for poryswitch case 'A'"},
+        {R"(text T { poryswitch(V) { A "a" } })", "line 1: invalid token 'a' after poryswitch case 'A'. Expected ':' or '{'"},
+        {R"(text T { poryswitch(V) { B: "a" } })", "line 1: no poryswitch case found for 'V=A', which was specified with the '-s' option"},
+        {"mart M { poryswitch(V) { B: X } }", "line 1: no poryswitch case found for 'V=A', which was specified with the '-s' option"},
+        {"mart M { poryswitch(V) { , } }", "line 1: invalid poryswitch case ','. Expected a simple identifier"},
+        {"movement M { poryswitch(V) { A x } }", "line 1: invalid token 'x' after poryswitch case 'A'. Expected ':' or '{'"},
+        {"script S { poryswitch(V) { B: lock } }", "line 1: no poryswitch case found for 'V=A', which was specified with the '-s' option"},
+        {"script S { poryswitch(V) { , } }", "line 1: invalid poryswitch case ','. Expected a simple identifier"},
+        {"script S { poryswitch(V) { A lock } }", "line 1: invalid token 'lock' after poryswitch case 'A'. Expected ':' or '{'"},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.input);
+        Parser p(Lexer(tt.input), CommandConfig(), "", "", 0, {{"V", "A"}});
+        CHECK_THROWS_WITH_AS(p.ParseProgram(), tt.want.c_str(), ParseError);
+    }
+}
+
+// An invalid regex in the font config is always an error. Anything else wrong with it isn't.
+TEST_CASE("InvalidFontConfig")
+{
+    std::string text = R"(text T { "xx xx xx" })";
+    std::string formatText = R"(text T { format("xx xx xx") })";
+
+    // Plain text does without the font config, and format() uses what is valid in it.
+    std::vector<std::string> filepaths = {"missing.json", "tests/fixtures/font_configs/invalid_field.json"};
+    for (const std::string& filepath : filepaths) {
+        CAPTURE(filepath);
+        std::unique_ptr<Program> program = NewLintParser(Lexer(text), CommandConfig(), filepath, "", 0).ParseProgram();
+        CHECK(program->Texts.at(0).Value == "xx xx xx$");
+        CHECK(program->Warnings.size() == 0);
+    }
+    std::unique_ptr<Program> program = NewLintParser(Lexer(formatText), CommandConfig(), "tests/fixtures/font_configs/invalid_field.json", "", 0).ParseProgram();
+    CHECK(program->Texts.at(0).Value == "xx\\n\nxx\\l\nxx$");
+
+    std::vector<std::string> inputs = {text, formatText};
+    for (const std::string& input : inputs) {
+        CAPTURE(input);
+        std::string err;
+        try {
+            NewLintParser(Lexer(input), CommandConfig(), "tests/fixtures/font_configs/invalid_regex.json", "", 0).ParseProgram();
+        } catch (const std::runtime_error& e) {
+            err = e.what();
+        }
+        CHECK(stringsIndex(err, "invalid regex pattern in font config's textReplacements[0]: ") == 0);
     }
 }
 

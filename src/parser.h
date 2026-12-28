@@ -41,6 +41,12 @@ struct impData {
     void add(const impData& other);
 };
 
+// textValue is the text of a string or a format() operator, and its string type.
+struct textValue {
+    std::string value;
+    std::string stringType;
+};
+
 using textKey = std::pair<std::string, std::string>;  // value, strType
 
 struct AutoVarCommand {
@@ -52,9 +58,9 @@ struct CommandConfig {
     std::map<std::string, AutoVarCommand> AutoVarCommands;
 };
 
-// CommandConfigFromJson builds a CommandConfig from its JSON object. Like Go's
-// json.Unmarshal, it still fills in the valid fields when it returns an error.
-std::tuple<CommandConfig, std::string> CommandConfigFromJson(const json11::Json& json);
+// CommandConfigFromJson builds a CommandConfig from its JSON object. Throws a
+// std::runtime_error if a field is invalid.
+CommandConfig CommandConfigFromJson(const json11::Json& json);
 
 struct Parser;
 
@@ -91,6 +97,12 @@ struct Parser {
 
     // New creates a new Poryscript AST Parser.
     Parser(Lexer l, const CommandConfig& commandConfig, const std::string& fontConfigFilepath, const std::string& defaultFontID, int maxLineLength, const std::map<std::string, std::string>& compileSwitches);
+
+    // loadFonts loads the font config, if it isn't loaded yet, and returns whether
+    // there is one. If it can't be read, format() warns and goes on with whatever
+    // could be, and everything else does without it. An invalid regex in it is
+    // always an error.
+    bool loadFonts(bool forFormat);
 
     void validateTextLineWidth(const Token& tok);
 
@@ -130,17 +142,17 @@ struct Parser {
     std::unique_ptr<LabelStatement> tryParseLabelStatement();
     std::unique_ptr<RawStatement> parseRawStatement();
     std::unique_ptr<TextStatement> parseTextStatement();
-    std::tuple<std::string, std::string> parseTextValue();
+    textValue parseTextValue();
     std::tuple<std::string, std::string> parsePoryswitchHeader();
-    std::tuple<std::map<std::string, std::string>, std::map<std::string, std::string>> parsePoryswitchTextCases();
-    std::tuple<std::string, std::string> parsePoryswitchTextStatement();
+    std::map<std::string, textValue> parsePoryswitchTextCases();
+    textValue parsePoryswitchTextStatement();
     std::unique_ptr<MovementStatement> parseMovementStatement();
     std::vector<Token> parsePoryswitchListStatement(const poryswitchListValueParser& parseFunc);
     std::map<std::string, std::vector<Token>> parsePoryswitchListCases(const poryswitchListValueParser& parseFunc);
     std::unique_ptr<MartStatement> parseMartStatement();
     std::tuple<std::unique_ptr<MapScriptsStatement>, impData> parseMapscriptsStatement();
     std::vector<Token> parseMovesOperator();
-    std::tuple<Token, std::string, std::string> parseFormatStringOperator();
+    std::tuple<Token, textValue> parseFormatStringOperator();
     std::tuple<std::unique_ptr<IfStatement>, impData> parseIfStatement(const std::string& scriptName);
     std::tuple<std::unique_ptr<WhileStatement>, impData> parseWhileStatement(const std::string& scriptName);
     std::tuple<std::unique_ptr<DoWhileStatement>, impData> parseDoWhileStatement(const std::string& scriptName);
@@ -158,7 +170,7 @@ struct Parser {
     std::string formatTextTerminator(std::string text, const std::string& strType) const;
 
     std::tuple<std::vector<std::unique_ptr<Statement>>, impData> parsePoryswitchStatement(const std::string& scriptName);
-    std::tuple<std::map<std::string, std::vector<std::unique_ptr<Statement>>>, std::map<std::string, impData>> parsePoryswitchStatementCases(const std::string& scriptName);
+    std::map<std::string, std::tuple<std::vector<std::unique_ptr<Statement>>, impData>> parsePoryswitchStatementCases(const std::string& scriptName);
     std::tuple<std::vector<std::unique_ptr<Statement>>, impData> parsePoryswitchStatements(const std::string& scriptName, bool allowMultiple);
     void parseConstant();
     std::string tryReplaceWithConstant(const std::string& value) const;

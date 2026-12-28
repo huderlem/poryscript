@@ -20,7 +20,7 @@ bool jump::renderBranchConditions(std::string& sb, const std::string& scriptName
 {
     if (destChunkID != nextChunkID) {
         registerJumpChunk(destChunkID);
-        sb += fmtSprintf("\tgoto %s_%d\n", scriptName.c_str(), destChunkID);
+        sb += fmtSprintf("\tgoto %s_%d\n", scriptName, destChunkID);
         return false;
     }
     return true;
@@ -38,7 +38,7 @@ bool breakContext::renderBranchConditions(std::string& sb, const std::string& sc
         return false;
     } else if (destChunkID != nextChunkID) {
         registerJumpChunk(destChunkID);
-        sb += fmtSprintf("\tgoto %s_%d\n", scriptName.c_str(), destChunkID);
+        sb += fmtSprintf("\tgoto %s_%d\n", scriptName, destChunkID);
         return false;
     }
     return true;
@@ -63,7 +63,7 @@ bool leafExpressionBranch::renderBranchConditions(std::string& sb, const std::st
         return false;
     } else if (falseyReturnID != nextChunkID) {
         registerJumpChunk(falseyReturnID);
-        sb += fmtSprintf("\tgoto %s_%d\n", scriptName.c_str(), falseyReturnID);
+        sb += fmtSprintf("\tgoto %s_%d\n", scriptName, falseyReturnID);
         return false;
     }
     return true;
@@ -77,17 +77,17 @@ int leafExpressionBranch::getTailChunkID() const
 bool switchBranch::renderBranchConditions(std::string& sb, const std::string& scriptName, int nextChunkID, const std::function<void(int)>& registerJumpChunk, bool enableLineMarkers, const std::string& inputFilepath) const
 {
     tryEmitLineMarker(sb, operand, enableLineMarkers, inputFilepath);
-    sb += fmtSprintf("\tswitch %s\n", operand.Literal.c_str());
+    sb += fmtSprintf("\tswitch %s\n", operand.Literal);
     for (const switchCaseBranch& switchCase : cases) {
         registerJumpChunk(switchCase.destChunkID);
         tryEmitLineMarker(sb, switchCase.comparisonValue, enableLineMarkers, inputFilepath);
-        sb += fmtSprintf("\tcase %s, %s_%d\n", switchCase.comparisonValue.Literal.c_str(), scriptName.c_str(), switchCase.destChunkID);
+        sb += fmtSprintf("\tcase %s, %s_%d\n", switchCase.comparisonValue.Literal, scriptName, switchCase.destChunkID);
     }
 
     if (defaultCase.has_value()) {
         if (defaultCase->destChunkID != nextChunkID) {
             registerJumpChunk(defaultCase->destChunkID);
-            sb += fmtSprintf("\tgoto %s_%d\n", scriptName.c_str(), defaultCase->destChunkID);
+            sb += fmtSprintf("\tgoto %s_%d\n", scriptName, defaultCase->destChunkID);
             return false;
         }
     } else if (destChunkID != nextChunkID) {
@@ -95,7 +95,7 @@ bool switchBranch::renderBranchConditions(std::string& sb, const std::string& sc
             sb += "\treturn\n";
         } else {
             registerJumpChunk(destChunkID);
-            sb += fmtSprintf("\tgoto %s_%d\n", scriptName.c_str(), destChunkID);
+            sb += fmtSprintf("\tgoto %s_%d\n", scriptName, destChunkID);
         }
         return false;
     }
@@ -127,9 +127,9 @@ static void renderFlagComparison(std::string& sb, const conditionDestination& de
 {
     if ((dest.operatorExpression->Operator == EQ && dest.operatorExpression->ComparisonValue == TRUE) ||
         (dest.operatorExpression->Operator == NEQ && dest.operatorExpression->ComparisonValue == FALSE)) {
-        sb += fmtSprintf("\tgoto_if_set %s, %s_%d\n", dest.operatorExpression->Operand.Literal.c_str(), scriptName.c_str(), dest.id);
+        sb += fmtSprintf("\tgoto_if_set %s, %s_%d\n", dest.operatorExpression->Operand.Literal, scriptName, dest.id);
     } else {
-        sb += fmtSprintf("\tgoto_if_unset %s, %s_%d\n", dest.operatorExpression->Operand.Literal.c_str(), scriptName.c_str(), dest.id);
+        sb += fmtSprintf("\tgoto_if_unset %s, %s_%d\n", dest.operatorExpression->Operand.Literal, scriptName, dest.id);
     }
 }
 
@@ -139,30 +139,30 @@ static void renderVarComparison(std::string& sb, const conditionDestination& des
     if (dest.operatorExpression->ComparisonValueType == StrictValueComparison) {
         compareCommand = "compare_var_to_value";
     }
-    sb += fmtSprintf("\t%s %s, %s\n", compareCommand.c_str(), dest.operatorExpression->Operand.Literal.c_str(), dest.operatorExpression->ComparisonValue.c_str());
+    sb += fmtSprintf("\t%s %s, %s\n", compareCommand, dest.operatorExpression->Operand.Literal, dest.operatorExpression->ComparisonValue);
     if (dest.operatorExpression->Operator == EQ) {
-        sb += fmtSprintf("\tgoto_if_eq %s_%d\n", scriptName.c_str(), dest.id);
+        sb += fmtSprintf("\tgoto_if_eq %s_%d\n", scriptName, dest.id);
     } else if (dest.operatorExpression->Operator == NEQ) {
-        sb += fmtSprintf("\tgoto_if_ne %s_%d\n", scriptName.c_str(), dest.id);
+        sb += fmtSprintf("\tgoto_if_ne %s_%d\n", scriptName, dest.id);
     } else if (dest.operatorExpression->Operator == LT) {
-        sb += fmtSprintf("\tgoto_if_lt %s_%d\n", scriptName.c_str(), dest.id);
+        sb += fmtSprintf("\tgoto_if_lt %s_%d\n", scriptName, dest.id);
     } else if (dest.operatorExpression->Operator == LTE) {
-        sb += fmtSprintf("\tgoto_if_le %s_%d\n", scriptName.c_str(), dest.id);
+        sb += fmtSprintf("\tgoto_if_le %s_%d\n", scriptName, dest.id);
     } else if (dest.operatorExpression->Operator == GT) {
-        sb += fmtSprintf("\tgoto_if_gt %s_%d\n", scriptName.c_str(), dest.id);
+        sb += fmtSprintf("\tgoto_if_gt %s_%d\n", scriptName, dest.id);
     } else if (dest.operatorExpression->Operator == GTE) {
-        sb += fmtSprintf("\tgoto_if_ge %s_%d\n", scriptName.c_str(), dest.id);
+        sb += fmtSprintf("\tgoto_if_ge %s_%d\n", scriptName, dest.id);
     }
 }
 
 static void renderDefeatedComparison(std::string& sb, const conditionDestination& dest, const std::string& scriptName)
 {
-    sb += fmtSprintf("\tchecktrainerflag %s\n", dest.operatorExpression->Operand.Literal.c_str());
+    sb += fmtSprintf("\tchecktrainerflag %s\n", dest.operatorExpression->Operand.Literal);
     if ((dest.operatorExpression->Operator == EQ && dest.operatorExpression->ComparisonValue == TRUE) ||
         (dest.operatorExpression->Operator == NEQ && dest.operatorExpression->ComparisonValue == FALSE)) {
-        sb += fmtSprintf("\tgoto_if 1, %s_%d\n", scriptName.c_str(), dest.id);
+        sb += fmtSprintf("\tgoto_if 1, %s_%d\n", scriptName, dest.id);
     } else {
-        sb += fmtSprintf("\tgoto_if 0, %s_%d\n", scriptName.c_str(), dest.id);
+        sb += fmtSprintf("\tgoto_if 0, %s_%d\n", scriptName, dest.id);
     }
 }
 

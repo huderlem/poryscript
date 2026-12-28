@@ -3,20 +3,48 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <regex>
 #include <string>
 #include <tuple>
+#include <type_traits>
 #include <vector>
 
 #include "json11.hpp"
 
 namespace poryscript {
 
-// Matches Go's fmt.Sprintf for %d, %s and %%. A string passed as .c_str() is
-// cut off at its first NUL byte, which Go would print.
-__attribute__((format(printf, 1, 2))) std::string fmtSprintf(const char* format, ...);
+// One argument of fmtSprintf. It points to the caller's string, so never store one.
+struct fmtArg {
+    const char* text = nullptr;  // nullptr for a char or an integer
+    int64_t number = 0;
+    bool isChar = false;
+
+    explicit fmtArg(const std::string& s);
+    explicit fmtArg(const char* s);
+
+    template <typename T>
+    explicit fmtArg(T n)
+        : number(n), isChar(std::is_same_v<T, char>)
+    {
+        static_assert(std::is_integral_v<T> && (std::is_signed_v<T> || sizeof(T) < sizeof(int64_t)), "fmtSprintf takes strings, chars and integers that fit in an int64_t");
+    }
+};
+
+// fmtSprintf without the template.
+std::string fmtFormat(const char* format, std::initializer_list<fmtArg> args);
+
+// Matches Go's fmt.Sprintf for %s (a string or a char), %d and %02x (an integer,
+// from 0 to 255 for %02x) and %%. Throws a std::logic_error if the arguments don't
+// match the format, or it has any other verb. A string is cut off at its first NUL
+// byte, which Go would print.
+template <typename... Args>
+std::string fmtSprintf(const char* format, const Args&... args)
+{
+    return fmtFormat(format, {fmtArg(args)...});
+}
 
 // Matches Go's s[low:high]. Throws a std::out_of_range where Go panics.
 std::string stringSlice(const std::string& s, int low, int high);
@@ -77,11 +105,11 @@ std::tuple<int64_t, std::string> strconvParseInt(const std::string& s);
 std::string osPathError(const std::string& op, const std::string& path);
 
 // Matches Go's ioutil.ReadAll(f), for a file that Go knows as name. f must be in
-// binary mode.
-std::tuple<std::string, std::string> ioutilReadAll(std::FILE* f, const std::string& name);
+// binary mode. Throws a std::runtime_error with Go's error text.
+std::string ioutilReadAll(std::FILE* f, const std::string& name);
 
-// Matches Go's ioutil.ReadFile.
-std::tuple<std::string, std::string> ioutilReadFile(const std::string& filename);
+// Matches Go's ioutil.ReadFile. Throws like ioutilReadAll.
+std::string ioutilReadFile(const std::string& filename);
 
 // Matches Go's flag.ErrHelp.
 static const std::string flagErrHelp = "flag: help requested";

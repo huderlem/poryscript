@@ -53,7 +53,7 @@ TEST_CASE("TestFormatText")
     for (int i = 0; i < int(tests.size()); i++) {
         const test& tt = tests[i];
         CAPTURE(i);
-        auto [result, err] = fc.FormatText(tt.inputText, tt.maxWidth, tt.cursorOverlapWidth, testFontID, tt.numLines);
+        std::string result = fc.FormatText(tt.inputText, tt.maxWidth, tt.cursorOverlapWidth, testFontID, tt.numLines);
         CHECK(result == tt.expected);
     }
 }
@@ -372,8 +372,9 @@ TEST_CASE("TestCompileReplacementsInvalidRegex")
 
 TEST_CASE("LoadFontConfig")
 {
-    auto [fc, err] = LoadFontConfig("font_config.json");
-    REQUIRE(err == "");
+    FontConfig fc;
+    LoadFontConfig("font_config.json", fc);
+    fc.compileReplacements();
     CHECK(fc.DefaultFontID == "1_latin_rse");
     REQUIRE(fc.Fonts.count("1_latin_frlg") > 0);
     Fonts font = fc.Fonts.at("1_latin_frlg");
@@ -387,11 +388,8 @@ TEST_CASE("LoadFontConfig")
 TEST_CASE("LoadFontConfigErrors")
 {
     FontConfig fc;
-    std::string err;
-    std::tie(fc, err) = LoadFontConfig("missing_font_config.json");
-    CHECK(err == "open missing_font_config.json: no such file or directory");
-    std::tie(fc, err) = LoadFontConfig("README.md");
-    CHECK(err != "");
+    CHECK_THROWS_WITH_AS(LoadFontConfig("missing_font_config.json", fc), "open missing_font_config.json: no such file or directory", std::runtime_error);
+    CHECK_THROWS_AS(LoadFontConfig("README.md", fc), std::runtime_error);
     CHECK(fc.Fonts.size() == 0);
 }
 
@@ -411,8 +409,7 @@ TEST_CASE("FontConfigFromJson")
 
     // The valid fields are filled in despite the error.
     FontConfig fc;
-    std::tie(fc, err) = FontConfigFromJson(json);
-    CHECK(err == "invalid JSON value for 'widths': expected a number");
+    CHECK_THROWS_WITH_AS(FontConfigFromJson(json, fc), "invalid JSON value for 'widths': expected a number", std::runtime_error);
     CHECK(fc.DefaultFontID == "f");
     REQUIRE(fc.Fonts.size() == 3);
     CHECK(fc.Fonts.at("f").Widths == std::map<std::string, int>{{"a", 1}, {"b", 0}, {"c", 0}});
@@ -426,8 +423,9 @@ TEST_CASE("FontConfigFromJson")
     CHECK(fc.TextReplacements[0].IsRegex);
     CHECK(fc.TextReplacements[2].Pattern == "");
 
-    std::tie(fc, err) = FontConfigFromJson(json11::Json());
-    CHECK(err == "");
+    fc = FontConfig();
+    FontConfigFromJson(json11::Json(), fc);
+    CHECK(fc.Fonts.size() == 0);
 
     // Each of these has one value of the wrong type.
     std::vector<std::string> tests = {
@@ -451,8 +449,8 @@ TEST_CASE("FontConfigFromJson")
         std::string parseErr;
         json = json11::Json::parse(input, parseErr);
         REQUIRE(parseErr == "");
-        std::tie(fc, err) = FontConfigFromJson(json);
-        CHECK(err != "");
+        fc = FontConfig();
+        CHECK_THROWS_AS(FontConfigFromJson(json, fc), std::runtime_error);
     }
 }
 
@@ -506,14 +504,9 @@ static FontConfig newTestFontConfig()
 TEST_CASE("FormatTextUnknownFontID")
 {
     FontConfig fc = newTestFontConfig();
-    auto [result, err] = fc.FormatText("text", 100, 0, "nope", 2);
-    CHECK(result == "");
-    CHECK(err == "unknown fontID 'nope' used in format(). List of valid fontIDs are '[B a b]'");
-    std::tie(result, err) = FontConfig().FormatText("text", 100, 0, "nope", 2);
-    CHECK(err == "unknown fontID 'nope' used in format(). List of valid fontIDs are '[]'");
-    std::tie(result, err) = fc.FormatText("text text", 10, 0, "", 2);
-    CHECK(err == "");
-    CHECK(result == "text text");
+    CHECK_THROWS_WITH_AS(fc.FormatText("text", 100, 0, "nope", 2), "unknown fontID 'nope' used in format(). List of valid fontIDs are '[B a b]'", std::runtime_error);
+    CHECK_THROWS_WITH_AS(FontConfig().FormatText("text", 100, 0, "nope", 2), "unknown fontID 'nope' used in format(). List of valid fontIDs are '[]'", std::runtime_error);
+    CHECK(fc.FormatText("text text", 10, 0, "", 2) == "text text");
 }
 
 TEST_CASE("FormatTextFontWidths")
@@ -540,9 +533,7 @@ TEST_CASE("FormatTextFontWidths")
     FontConfig fc = newTestFontConfig();
     for (const test& tt : tests) {
         CAPTURE(tt.text);
-        auto [result, err] = fc.FormatText(tt.text, tt.maxWidth, tt.cursorOverlapWidth, tt.fontID, tt.numLines);
-        CHECK(err == "");
-        CHECK(result == tt.want);
+        CHECK(fc.FormatText(tt.text, tt.maxWidth, tt.cursorOverlapWidth, tt.fontID, tt.numLines) == tt.want);
     }
 }
 

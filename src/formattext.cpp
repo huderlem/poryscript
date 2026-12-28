@@ -13,17 +13,17 @@
 
 namespace poryscript {
 
-static std::tuple<TextReplacement, std::string> TextReplacementFromJson(const json11::Json& json);
-static std::tuple<Fonts, std::string> FontsFromJson(const json11::Json& json);
+static TextReplacement TextReplacementFromJson(const json11::Json& json, std::string& err);
+static Fonts FontsFromJson(const json11::Json& json, std::string& err);
 static std::vector<std::vector<int>> findAllLiteral(const std::string& text, const std::string& literal);
 static std::string stripTrailingLineBreak(const std::string& line);
 static std::vector<lineSegment> splitOnLineBreakEscapes(const std::string& text);
 
-// TextReplacementFromJson builds a TextReplacement from its JSON object.
-static std::tuple<TextReplacement, std::string> TextReplacementFromJson(const json11::Json& json)
+// TextReplacementFromJson builds a TextReplacement from its JSON object, and records
+// an error in err like jsonCheckType.
+static TextReplacement TextReplacementFromJson(const json11::Json& json, std::string& err)
 {
     TextReplacement tr;
-    std::string err;
     jsonCheckType(json, json11::Json::OBJECT, "textReplacements", err);
     json11::Json pattern = jsonField(json, "pattern");
     jsonCheckType(pattern, json11::Json::STRING, "pattern", err);
@@ -34,12 +34,11 @@ static std::tuple<TextReplacement, std::string> TextReplacementFromJson(const js
     json11::Json regex = jsonField(json, "regex");
     jsonCheckType(regex, json11::Json::BOOL, "regex", err);
     tr.IsRegex = regex.bool_value();
-    return {tr, err};
+    return tr;
 }
 
-std::tuple<FontConfig, std::string> FontConfigFromJson(const json11::Json& json)
+void FontConfigFromJson(const json11::Json& json, FontConfig& config)
 {
-    FontConfig config;
     std::string err;
     jsonCheckType(json, json11::Json::OBJECT, "font config", err);
     json11::Json defaultFontID = jsonField(json, "defaultFontId");
@@ -48,29 +47,23 @@ std::tuple<FontConfig, std::string> FontConfigFromJson(const json11::Json& json)
     json11::Json fonts = jsonField(json, "fonts");
     jsonCheckType(fonts, json11::Json::OBJECT, "fonts", err);
     for (const auto& [fontID, value] : fonts.object_items()) {
-        auto [font, fontErr] = FontsFromJson(value);
-        config.Fonts[fontID] = font;
-        if (err.empty()) {
-            err = fontErr;
-        }
+        config.Fonts[fontID] = FontsFromJson(value, err);
     }
     json11::Json textReplacements = jsonField(json, "textReplacements");
     jsonCheckType(textReplacements, json11::Json::ARRAY, "textReplacements", err);
     for (const json11::Json& value : textReplacements.array_items()) {
-        auto [tr, trErr] = TextReplacementFromJson(value);
-        config.TextReplacements.push_back(tr);
-        if (err.empty()) {
-            err = trErr;
-        }
+        config.TextReplacements.push_back(TextReplacementFromJson(value, err));
     }
-    return {config, err};
+    if (!err.empty()) {
+        throw std::runtime_error(err);
+    }
 }
 
-// FontsFromJson builds a Fonts from its JSON object.
-static std::tuple<Fonts, std::string> FontsFromJson(const json11::Json& json)
+// FontsFromJson builds a Fonts from its JSON object, and records an error in err
+// like jsonCheckType.
+static Fonts FontsFromJson(const json11::Json& json, std::string& err)
 {
     Fonts font;
-    std::string err;
     jsonCheckType(json, json11::Json::OBJECT, "fonts", err);
     json11::Json widths = jsonField(json, "widths");
     jsonCheckType(widths, json11::Json::OBJECT, "widths", err);
@@ -80,29 +73,17 @@ static std::tuple<Fonts, std::string> FontsFromJson(const json11::Json& json)
     font.CursorOverlapWidth = jsonInt(jsonField(json, "cursorOverlapWidth"), "cursorOverlapWidth", err);
     font.MaxLineLength = jsonInt(jsonField(json, "maxLineLength"), "maxLineLength", err);
     font.NumLines = jsonInt(jsonField(json, "numLines"), "numLines", err);
-    return {font, err};
+    return font;
 }
 
-std::tuple<FontConfig, std::string> LoadFontConfig(const std::string& filepath)
+void LoadFontConfig(const std::string& filepath, FontConfig& config)
 {
-    FontConfig config;
-    auto [bytes, err] = ioutilReadFile(filepath);
+    std::string err;
+    json11::Json json = json11::Json::parse(ioutilReadFile(filepath), err);
     if (!err.empty()) {
-        return {config, err};
+        throw std::runtime_error(err);
     }
-
-    json11::Json json = json11::Json::parse(bytes, err);
-    if (!err.empty()) {
-        return {config, err};
-    }
-    std::tie(config, err) = FontConfigFromJson(json);
-    if (!err.empty()) {
-        return {config, err};
-    }
-
-    config.compileReplacements();
-
-    return {config, err};
+    FontConfigFromJson(json, config);
 }
 
 void FontConfig::compileReplacements()
@@ -125,8 +106,8 @@ void FontConfig::compileReplacements()
 
 std::string FontConfig::ApplyTextReplacements(std::string text) const
 {
-    std::tie(text, std::ignore) = ApplyTextReplacementsWithOffsets(text);
-    return text;
+    auto [replacedText, offsets] = ApplyTextReplacementsWithOffsets(text);
+    return replacedText;
 }
 
 std::tuple<std::string, std::vector<int>> FontConfig::ApplyTextReplacementsWithOffsets(std::string text) const
@@ -175,10 +156,11 @@ static std::vector<std::vector<int>> findAllLiteral(const std::string& text, con
 {
     std::vector<std::vector<int>> matches;
     if (literal.empty()) {
-        int size = 0;
-        for (int i = 0; i < int(text.size()); i += size) {
-            std::tie(std::ignore, size) = utf8DecodeRuneInString(text, i);
+        int i = 0;
+        while (i < int(text.size())) {
+            auto [ch, size] = utf8DecodeRuneInString(text, i);
             matches.push_back({i, i});
+            i += size;
         }
         matches.push_back({int(text.size()), int(text.size())});
         return matches;
@@ -219,19 +201,19 @@ std::vector<LineTooLongError> FontConfig::ValidateLineWidths(const std::string& 
             if (seg.trailingEscape == 'l' || seg.trailingEscape == 'p') {
                 effectiveMaxWidth = maxWidthWithCursor;
             }
-            auto [width, overflowCharOffset, overflowUtf8CharOffset] = computeLinePixelWidth(seg.text, fontID, effectiveMaxWidth);
-            if (width > effectiveMaxWidth && !seg.text.empty()) {
+            lineWidth width = computeLinePixelWidth(seg.text, fontID, effectiveMaxWidth);
+            if (width.PixelWidth > effectiveMaxWidth && !seg.text.empty()) {
                 LineTooLongError newLineTooLongError;
                 newLineTooLongError.LineIndex = i;
                 newLineTooLongError.LineText = seg.text;
-                newLineTooLongError.PixelWidth = width;
+                newLineTooLongError.PixelWidth = width.PixelWidth;
                 newLineTooLongError.MaxWidth = effectiveMaxWidth;
                 newLineTooLongError.CharOffset = seg.byteOffset;
                 newLineTooLongError.Utf8CharOffset = seg.runeOffset;
                 newLineTooLongError.CharLength = int(seg.text.size());
                 newLineTooLongError.Utf8CharLength = seg.runeLength;
-                newLineTooLongError.OverflowCharOffset = seg.byteOffset + overflowCharOffset;
-                newLineTooLongError.OverflowUtf8CharOffset = seg.runeOffset + overflowUtf8CharOffset;
+                newLineTooLongError.OverflowCharOffset = seg.byteOffset + width.OverflowCharOffset;
+                newLineTooLongError.OverflowUtf8CharOffset = seg.runeOffset + width.OverflowUtf8CharOffset;
                 errors.push_back(newLineTooLongError);
             }
         }
@@ -262,10 +244,11 @@ static std::vector<lineSegment> splitOnLineBreakEscapes(const std::string& text)
     int segStartByte = 0;
     int segStartRune = 0;
     int runeIndex = 0;
-    int size = 0;
-    for (int i = 0; i < int(text.size()); i += size) {
-        char32_t ch = 0;
-        std::tie(ch, size) = utf8DecodeRuneInString(text, i);
+    int next = 0;
+    while (next < int(text.size())) {
+        int i = next;
+        auto [ch, size] = utf8DecodeRuneInString(text, i);
+        next += size;
         if (escape) {
             if (controlCodeLevel == 0 && (ch == 'n' || ch == 'l' || ch == 'p')) {
                 // The escape started at i - 1 (the backslash byte).
@@ -307,11 +290,9 @@ static std::vector<lineSegment> splitOnLineBreakEscapes(const std::string& text)
     return segments;
 }
 
-std::tuple<int, int, int> FontConfig::computeLinePixelWidth(const std::string& line, const std::string& fontID, int maxWidth) const
+lineWidth FontConfig::computeLinePixelWidth(const std::string& line, const std::string& fontID, int maxWidth) const
 {
-    int width = 0;
-    int overflowByteOffset = 0;
-    int overflowRuneOffset = 0;
+    lineWidth width;
     int controlCodeLevel = 0;
     std::string controlCodeSb;
     int controlCodeByteOffset = 0;
@@ -323,21 +304,22 @@ std::tuple<int, int, int> FontConfig::computeLinePixelWidth(const std::string& l
     bool overflowFound = false;
 
     auto checkOverflow = [&](int byteOffset, int ro) {
-        if (!overflowFound && width > maxWidth) {
+        if (!overflowFound && width.PixelWidth > maxWidth) {
             overflowFound = true;
-            overflowByteOffset = byteOffset;
-            overflowRuneOffset = ro;
+            width.OverflowCharOffset = byteOffset;
+            width.OverflowUtf8CharOffset = ro;
         }
     };
 
-    int size = 0;
-    for (int byteOffset = 0; byteOffset < int(line.size()); byteOffset += size) {
-        char32_t ch = 0;
-        std::tie(ch, size) = utf8DecodeRuneInString(line, byteOffset);
+    int next = 0;
+    while (next < int(line.size())) {
+        int byteOffset = next;
+        auto [ch, size] = utf8DecodeRuneInString(line, byteOffset);
+        next += size;
         if (escape) {
             // Non-line-break escape (line breaks already stripped/skipped).
-            width += getRunePixelWidth('\\', fontID);
-            width += getRunePixelWidth(ch, fontID);
+            width.PixelWidth += getRunePixelWidth('\\', fontID);
+            width.PixelWidth += getRunePixelWidth(ch, fontID);
             checkOverflow(escapeByteOffset, escapeRuneOffset);
             escape = false;
             runeOffset++;
@@ -366,7 +348,7 @@ std::tuple<int, int, int> FontConfig::computeLinePixelWidth(const std::string& l
             utf8AppendRune(controlCodeSb, ch);
             controlCodeLevel--;
             if (controlCodeLevel == 0) {
-                width += getControlCodePixelWidth(controlCodeSb, fontID);
+                width.PixelWidth += getControlCodePixelWidth(controlCodeSb, fontID);
                 checkOverflow(controlCodeByteOffset, controlCodeRuneOffset);
                 controlCodeSb.clear();
             }
@@ -379,27 +361,27 @@ std::tuple<int, int, int> FontConfig::computeLinePixelWidth(const std::string& l
             continue;
         }
 
-        width += getRunePixelWidth(ch, fontID);
+        width.PixelWidth += getRunePixelWidth(ch, fontID);
         checkOverflow(byteOffset, runeOffset);
         runeOffset++;
     }
 
     if (!overflowFound) {
-        overflowByteOffset = int(line.size());
-        overflowRuneOffset = runeOffset;
+        width.OverflowCharOffset = int(line.size());
+        width.OverflowUtf8CharOffset = runeOffset;
     }
 
-    return {width, overflowByteOffset, overflowRuneOffset};
+    return width;
 }
 
-std::tuple<std::string, std::string> FontConfig::FormatText(std::string text, int maxWidth, int cursorOverlapWidth, const std::string& fontID, int numLines) const
+std::string FontConfig::FormatText(std::string text, int maxWidth, int cursorOverlapWidth, const std::string& fontID, int numLines) const
 {
     if (!isFontIDValid(fontID) && !fontID.empty() && fontID != testFontID) {
         std::vector<std::string> validFontIDs;
         for (const auto& [k, font] : Fonts) {
             validFontIDs.push_back(k);
         }
-        return {"", fmtSprintf("unknown fontID '%s' used in format(). List of valid fontIDs are '[%s]'", fontID.c_str(), stringsJoin(validFontIDs, " ").c_str())};
+        throw std::runtime_error(fmtSprintf("unknown fontID '%s' used in format(). List of valid fontIDs are '[%s]'", fontID, stringsJoin(validFontIDs, " ")));
     }
 
     text = stringsReplaceAll(text, "\n", " ");
@@ -412,7 +394,7 @@ std::tuple<std::string, std::string> FontConfig::FormatText(std::string text, in
     int spaceCharWidth = getRunePixelWidth(' ', fontID);
     auto [pos, word] = getNextWord(text);
     if (word.empty()) {
-        return {formattedSb, ""};
+        return formattedSb;
     }
 
     while (!word.empty()) {
@@ -482,7 +464,7 @@ std::tuple<std::string, std::string> FontConfig::FormatText(std::string text, in
         formattedSb += curLineSb;
     }
 
-    return {formattedSb, ""};
+    return formattedSb;
 }
 
 bool FontConfig::shouldUseLineFeed(int curLineNum, int numLines) const
@@ -499,10 +481,9 @@ std::tuple<int, std::string> FontConfig::getNextWord(const std::string& text) co
     bool foundRegularRune = false;
     bool endOnNext = false;
     int controlCodeLevel = 0;
-    int size = 0;
-    for (int pos = 0; pos < int(text.size()); pos += size) {
-        char32_t ch = 0;
-        std::tie(ch, size) = utf8DecodeRuneInString(text, pos);
+    int pos = 0;
+    while (pos < int(text.size())) {
+        auto [ch, size] = utf8DecodeRuneInString(text, pos);
         if (endOnNext) {
             return {pos, text.substr(startPos, pos - startPos)};
         }
@@ -539,6 +520,7 @@ std::tuple<int, std::string> FontConfig::getNextWord(const std::string& text) co
             }
             escape = false;
         }
+        pos += size;
     }
     if (!foundNonSpace) {
         return {int(text.size()), ""};
@@ -561,15 +543,14 @@ bool FontConfig::isParagraphBreak(const std::string& word) const
     return word == R"(\p)";
 }
 
-int FontConfig::getWordPixelWidth(std::string word, const std::string& fontID) const
+int FontConfig::getWordPixelWidth(const std::string& word, const std::string& fontID) const
 {
-    int wordWidth = 0;
-    std::tie(word, wordWidth) = processControlCodes(word, fontID);
-    int size = 0;
-    for (int i = 0; i < int(word.size()); i += size) {
-        char32_t r = 0;
-        std::tie(r, size) = utf8DecodeRuneInString(word, i);
+    auto [strippedWord, wordWidth] = processControlCodes(word, fontID);
+    int i = 0;
+    while (i < int(strippedWord.size())) {
+        auto [r, size] = utf8DecodeRuneInString(strippedWord, i);
         wordWidth += getRunePixelWidth(r, fontID);
+        i += size;
     }
     return wordWidth;
 }

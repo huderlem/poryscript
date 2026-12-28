@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -22,8 +23,8 @@
 
 namespace poryscript {
 
-static std::tuple<AutoVarCommand, std::string> AutoVarCommandFromJson(const json11::Json& json);
-static std::tuple<int, int, int> literalSourcePosition(const Token& tok, int offset, bool isEnd);
+static AutoVarCommand AutoVarCommandFromJson(const json11::Json& json, std::string& err);
+static SourceLinePosition literalSourcePosition(const Token& tok, int offset, bool isEnd);
 static std::string getImplicitTextLabel(const std::string& scriptName, int i);
 static std::string getImplicitMovementLabel(const std::string& scriptName, int i);
 static std::string getMovementsKey(const std::vector<Token>& movements);
@@ -47,7 +48,7 @@ void impData::add(const impData& other)
     movements.insert(movements.end(), other.movements.begin(), other.movements.end());
 }
 
-std::tuple<CommandConfig, std::string> CommandConfigFromJson(const json11::Json& json)
+CommandConfig CommandConfigFromJson(const json11::Json& json)
 {
     CommandConfig config;
     std::string err;
@@ -55,20 +56,19 @@ std::tuple<CommandConfig, std::string> CommandConfigFromJson(const json11::Json&
     json11::Json autoVarCommands = jsonField(json, "autovar_commands");
     jsonCheckType(autoVarCommands, json11::Json::OBJECT, "autovar_commands", err);
     for (const auto& [name, value] : autoVarCommands.object_items()) {
-        auto [cmd, cmdErr] = AutoVarCommandFromJson(value);
-        config.AutoVarCommands[name] = cmd;
-        if (err.empty()) {
-            err = cmdErr;
-        }
+        config.AutoVarCommands[name] = AutoVarCommandFromJson(value, err);
     }
-    return {config, err};
+    if (!err.empty()) {
+        throw std::runtime_error(err);
+    }
+    return config;
 }
 
-// AutoVarCommandFromJson builds an AutoVarCommand from its JSON object.
-static std::tuple<AutoVarCommand, std::string> AutoVarCommandFromJson(const json11::Json& json)
+// AutoVarCommandFromJson builds an AutoVarCommand from its JSON object, and records
+// an error in err like jsonCheckType.
+static AutoVarCommand AutoVarCommandFromJson(const json11::Json& json, std::string& err)
 {
     AutoVarCommand cmd;
-    std::string err;
     jsonCheckType(json, json11::Json::OBJECT, "autovar_commands", err);
     json11::Json varName = jsonField(json, "var_name");
     jsonCheckType(varName, json11::Json::STRING, "var_name", err);
@@ -77,7 +77,7 @@ static std::tuple<AutoVarCommand, std::string> AutoVarCommandFromJson(const json
     if (!varNameArgPosition.is_null()) {
         cmd.VarNameArgPosition = jsonInt(varNameArgPosition, "var_name_arg_position", err);
     }
-    return {cmd, err};
+    return cmd;
 }
 
 Parser::Parser(Lexer l, const CommandConfig& commandConfig, const std::string& fontConfigFilepath, const std::string& defaultFontID, int maxLineLength, const std::map<std::string, std::string>& compileSwitches)
@@ -106,17 +106,33 @@ Parser NewLintParser(Lexer l, const CommandConfig& commandConfig, const std::str
     return p;
 }
 
-void Parser::validateTextLineWidth(const Token& tok)
+bool Parser::loadFonts(bool forFormat)
 {
-    if (!enableDiagnosticWarnings || fontConfigFilepath.empty()) {
-        return;
+    if (fonts.has_value()) {
+        return true;
     }
-    if (!fonts.has_value()) {
-        auto [fc, err] = LoadFontConfig(fontConfigFilepath);
-        if (!err.empty()) {
-            return;
+    FontConfig fc;
+    try {
+        LoadFontConfig(fontConfigFilepath, fc);
+    } catch (const std::runtime_error& e) {
+        if (!forFormat) {
+            return false;
+        }
+        if (enableEnvironmentErrors) {
+            std::cerr << fmtSprintf("PORYSCRIPT WARNING: Failed to load fonts JSON config file. Text auto-formatting will not work. Please specify a valid font config filepath with -fc option. '%s'\n", e.what());
         }
         fonts = fc;
+        return true;
+    }
+    fc.compileReplacements();
+    fonts = fc;
+    return true;
+}
+
+void Parser::validateTextLineWidth(const Token& tok)
+{
+    if (!enableDiagnosticWarnings || fontConfigFilepath.empty() || !loadFonts(false)) {
+        return;
     }
 
     std::string fontID = defaultFontID;
@@ -152,27 +168,27 @@ void Parser::validateTextLineWidth(const Token& tok)
         int start = lineStarts[le.LineIndex] + le.CharOffset;
         int overflow = lineStarts[le.LineIndex] + le.OverflowCharOffset;
         int end = start + le.CharLength;
-        auto [lineNumberStart, charStart, utf8CharStart] = literalSourcePosition(tok, offsets[start], false);
-        int overflowCharStart = 0;
-        int overflowUtf8CharStart = 0;
-        std::tie(std::ignore, overflowCharStart, overflowUtf8CharStart) = literalSourcePosition(tok, offsets[overflow], false);
-        auto [lineNumberEnd, charEnd, utf8CharEnd] = literalSourcePosition(tok, offsets[end], true);
+        SourceLinePosition startPosition = literalSourcePosition(tok, offsets[start], false);
+        SourceLinePosition overflowPosition = literalSourcePosition(tok, offsets[overflow], false);
+        SourceLinePosition endPosition = literalSourcePosition(tok, offsets[end], true);
         Warning newWarning;
         newWarning.Type = WarningLineTooLong;
-        newWarning.LineNumberStart = lineNumberStart;
-        newWarning.LineNumberEnd = lineNumberEnd;
-        newWarning.CharStart = charStart;
-        newWarning.Utf8CharStart = utf8CharStart;
-        newWarning.OverflowCharStart = overflowCharStart;
-        newWarning.OverflowUtf8CharStart = overflowUtf8CharStart;
-        newWarning.CharEnd = charEnd;
-        newWarning.Utf8CharEnd = utf8CharEnd;
-        newWarning.Message = fmtSprintf("line of text exceeds maximum width (%d > %d pixels): \"%s\"", le.PixelWidth, le.MaxWidth, le.LineText.c_str());
+        newWarning.LineNumberStart = startPosition.Line;
+        newWarning.LineNumberEnd = endPosition.Line;
+        newWarning.CharStart = startPosition.StartChar;
+        newWarning.Utf8CharStart = startPosition.StartUtf8Char;
+        newWarning.OverflowCharStart = overflowPosition.StartChar;
+        newWarning.OverflowUtf8CharStart = overflowPosition.StartUtf8Char;
+        newWarning.CharEnd = endPosition.StartChar;
+        newWarning.Utf8CharEnd = endPosition.StartUtf8Char;
+        newWarning.Message = fmtSprintf("line of text exceeds maximum width (%d > %d pixels): \"%s\"", le.PixelWidth, le.MaxWidth, le.LineText);
         warnings.push_back(newWarning);
     }
 }
 
-static std::tuple<int, int, int> literalSourcePosition(const Token& tok, int offset, bool isEnd)
+// literalSourcePosition returns the source position of a byte offset in tok's
+// literal. Only Line, StartChar and StartUtf8Char are set.
+static SourceLinePosition literalSourcePosition(const Token& tok, int offset, bool isEnd)
 {
     int lineStart = 0;
     std::vector<std::string> lines = stringsSplit(tok.Literal, "\n");
@@ -196,15 +212,8 @@ static std::tuple<int, int, int> literalSourcePosition(const Token& tok, int off
 
 std::string Parser::applyTextReplacements(const std::string& text)
 {
-    if (fontConfigFilepath.empty()) {
+    if (fontConfigFilepath.empty() || !loadFonts(false)) {
         return text;
-    }
-    if (!fonts.has_value()) {
-        auto [fc, err] = LoadFontConfig(fontConfigFilepath);
-        if (!err.empty()) {
-            return text;
-        }
-        fonts = fc;
     }
     return fonts->ApplyTextReplacements(text);
 }
@@ -281,7 +290,7 @@ std::optional<ParseError> Parser::expectPeek(const Type& expectedType)
         return std::nullopt;
     }
 
-    return NewParseError(peekToken, fmtSprintf("expected next token to be '%s', got '%s' instead", expectedType.c_str(), peekToken.Literal.c_str()));
+    return NewParseError(peekToken, fmtSprintf("expected next token to be '%s', got '%s' instead", expectedType, peekToken.Literal));
 }
 
 std::tuple<std::optional<std::string>, std::unique_ptr<CommandStatement>, impData> Parser::expectPeekVarOrAutoVar(const std::string& scriptName)
@@ -289,7 +298,7 @@ std::tuple<std::optional<std::string>, std::unique_ptr<CommandStatement>, impDat
     if (peekTokenIs(VAR)) {
         nextToken();
         if (std::optional<ParseError> err = expectPeek(LPAREN)) {
-            throw NewRangeParseError(curToken, peekToken, fmtSprintf("missing '(' after var operator. Got '%s' instead", peekToken.Literal.c_str()));
+            throw NewRangeParseError(curToken, peekToken, fmtSprintf("missing '(' after var operator. Got '%s' instead", peekToken.Literal));
         }
         return {std::nullopt, nullptr, impData()};
     }
@@ -302,14 +311,14 @@ std::tuple<std::optional<std::string>, std::unique_ptr<CommandStatement>, impDat
         std::string varName = cmd.VarName;
         if (cmd.VarNameArgPosition.has_value()) {
             if (*cmd.VarNameArgPosition > int(commandStmt->Args.size()) - 1) {
-                throw NewRangeParseError(commandToken, curToken, fmtSprintf("auto-var command %s has an arg position of %d, but only %d arguments were provided", cmdName.c_str(), *cmd.VarNameArgPosition, int(commandStmt->Args.size())));
+                throw NewRangeParseError(commandToken, curToken, fmtSprintf("auto-var command %s has an arg position of %d, but only %d arguments were provided", cmdName, *cmd.VarNameArgPosition, int(commandStmt->Args.size())));
             }
             varName = commandStmt->Args.at(*cmd.VarNameArgPosition);
         }
         return {varName, std::move(commandStmt), resultImpData};
     }
 
-    throw NewParseError(peekToken, fmtSprintf("expected next token to be '%s' or auto-var command, got '%s' instead", VAR.c_str(), peekToken.Literal.c_str()));
+    throw NewParseError(peekToken, fmtSprintf("expected next token to be '%s' or auto-var command, got '%s' instead", VAR, peekToken.Literal));
 }
 
 bool Parser::peekTokenIsAutoVar() const
@@ -322,12 +331,12 @@ bool Parser::peekTokenIsAutoVar() const
 
 static std::string getImplicitTextLabel(const std::string& scriptName, int i)
 {
-    return fmtSprintf("%s_Text_%d", scriptName.c_str(), i);
+    return fmtSprintf("%s_Text_%d", scriptName, i);
 }
 
 static std::string getImplicitMovementLabel(const std::string& scriptName, int i)
 {
-    return fmtSprintf("%s_Movement_%d", scriptName.c_str(), i);
+    return fmtSprintf("%s_Movement_%d", scriptName, i);
 }
 
 std::unique_ptr<Program> Parser::ParseProgram()
@@ -362,7 +371,7 @@ std::unique_ptr<Program> Parser::ParseProgram()
     std::set<std::string> names;
     for (const Text& text : program->Texts) {
         if (names.count(text.Name) > 0) {
-            throw NewParseError(text.Token, fmtSprintf("duplicate text label '%s'. Choose a unique label that won't clash with the auto-generated text labels", text.Name.c_str()));
+            throw NewParseError(text.Token, fmtSprintf("duplicate text label '%s'. Choose a unique label that won't clash with the auto-generated text labels", text.Name));
         }
         names.insert(text.Name);
     }
@@ -380,7 +389,7 @@ std::unique_ptr<Program> Parser::ParseProgram()
             std::string movementName = movementStmt->Name.Value;
             if (auto it = movementNames.find(movementName); it != movementNames.end()) {
                 const MovementStatement* existingStmt = it->second;
-                throw NewParseError(existingStmt->Token, fmtSprintf("duplicate movement label '%s'. Choose a unique label that won't clash with the auto-generated movement labels", movementName.c_str()));
+                throw NewParseError(existingStmt->Token, fmtSprintf("duplicate movement label '%s'. Choose a unique label that won't clash with the auto-generated movement labels", movementName));
             }
             movementNames[movementName] = movementStmt;
         }
@@ -417,7 +426,7 @@ std::unique_ptr<Statement> Parser::parseTopLevelStatement()
         return nullptr;
     }
 
-    throw NewParseError(curToken, fmtSprintf("could not parse top-level statement for '%s'", curToken.Literal.c_str()));
+    throw NewParseError(curToken, fmtSprintf("could not parse top-level statement for '%s'", curToken.Literal));
 }
 
 void Parser::addImplicitData(const impData& implicitData)
@@ -452,7 +461,7 @@ static std::string getMovementsKey(const std::vector<Token>& movements)
 {
     std::string sb;
     for (const Token& m : movements) {
-        sb += fmtSprintf("%s:", m.Literal.c_str());
+        sb += fmtSprintf("%s:", m.Literal);
     }
     return sb;
 }
@@ -486,11 +495,11 @@ Type Parser::parseScopeModifier(const Type& defaultScope)
     }
     nextToken();
     if (!peekTokenIs(GLOBAL) && !peekTokenIs(LOCAL)) {
-        throw NewParseError(peekToken, fmtSprintf("scope modifier must be 'global' or 'local', but got '%s' instead", peekToken.Literal.c_str()));
+        throw NewParseError(peekToken, fmtSprintf("scope modifier must be 'global' or 'local', but got '%s' instead", peekToken.Literal));
     }
     nextToken();
     if (!peekTokenIs(RPAREN)) {
-        throw NewParseError(curToken, fmtSprintf("missing ')' after scope modifier. Got '%s' instead", peekToken.Literal.c_str()));
+        throw NewParseError(curToken, fmtSprintf("missing ')' after scope modifier. Got '%s' instead", peekToken.Literal));
     }
     scope = curToken.Type;
     nextToken();
@@ -511,7 +520,7 @@ std::tuple<std::unique_ptr<ScriptStatement>, impData> Parser::parseScriptStateme
     statement->Name.Value = curToken.Literal;
 
     if (std::optional<ParseError> err = expectPeek(LBRACE)) {
-        throw NewRangeParseError(statement->Token, peekToken, fmtSprintf("missing opening curly brace for script '%s'", statement->Name.Value.c_str()));
+        throw NewRangeParseError(statement->Token, peekToken, fmtSprintf("missing opening curly brace for script '%s'", statement->Name.Value));
     }
 
     Token braceToken = curToken;
@@ -572,45 +581,42 @@ std::tuple<std::vector<std::unique_ptr<Statement>>, impData> Parser::parseStatem
 {
     std::vector<std::unique_ptr<Statement>> statements;
     impData resultImpData;
-    std::unique_ptr<Statement> statement;
-    std::unique_ptr<CommandStatement> preambleStatement;
     if (curToken.Type == IDENT) {
         std::unique_ptr<LabelStatement> label = tryParseLabelStatement();
         if (label != nullptr) {
             statements.push_back(std::move(label));
         } else {
-            std::tie(statement, resultImpData) = parseCommandStatement(scriptName);
+            auto [statement, stmtImpData] = parseCommandStatement(scriptName);
             statements.push_back(std::move(statement));
+            resultImpData = std::move(stmtImpData);
         }
     } else if (curToken.Type == IF) {
-        std::tie(statement, resultImpData) = parseIfStatement(scriptName);
+        auto [statement, stmtImpData] = parseIfStatement(scriptName);
         statements.push_back(std::move(statement));
+        resultImpData = std::move(stmtImpData);
     } else if (curToken.Type == WHILE) {
-        std::tie(statement, resultImpData) = parseWhileStatement(scriptName);
+        auto [statement, stmtImpData] = parseWhileStatement(scriptName);
         statements.push_back(std::move(statement));
+        resultImpData = std::move(stmtImpData);
     } else if (curToken.Type == DO) {
-        std::tie(statement, resultImpData) = parseDoWhileStatement(scriptName);
+        auto [statement, stmtImpData] = parseDoWhileStatement(scriptName);
         statements.push_back(std::move(statement));
+        resultImpData = std::move(stmtImpData);
     } else if (curToken.Type == BREAK) {
-        statement = parseBreakStatement(scriptName);
-        statements.push_back(std::move(statement));
+        statements.push_back(parseBreakStatement(scriptName));
     } else if (curToken.Type == CONTINUE) {
-        statement = parseContinueStatement(scriptName);
-        statements.push_back(std::move(statement));
+        statements.push_back(parseContinueStatement(scriptName));
     } else if (curToken.Type == SWITCH) {
-        std::tie(statement, preambleStatement, resultImpData) = parseSwitchStatement(scriptName);
+        auto [statement, preambleStatement, stmtImpData] = parseSwitchStatement(scriptName);
         if (preambleStatement != nullptr) {
             statements.push_back(std::move(preambleStatement));
         }
         statements.push_back(std::move(statement));
+        resultImpData = std::move(stmtImpData);
     } else if (curToken.Type == PORYSWITCH) {
-        std::vector<std::unique_ptr<Statement>> stmts;
-        std::tie(stmts, resultImpData) = parsePoryswitchStatement(scriptName);
-        for (std::unique_ptr<Statement>& stmt : stmts) {
-            statements.push_back(std::move(stmt));
-        }
+        return parsePoryswitchStatement(scriptName);
     } else {
-        throw NewParseError(curToken, fmtSprintf("could not parse statement for '%s'", curToken.Literal.c_str()));
+        throw NewParseError(curToken, fmtSprintf("could not parse statement for '%s'", curToken.Literal));
     }
 
     return {std::move(statements), resultImpData};
@@ -632,7 +638,7 @@ std::tuple<std::unique_ptr<CommandStatement>, impData> Parser::parseCommandState
         int numOpenParens = 0;
         while (!(curToken.Type == RPAREN && numOpenParens == 0)) {
             if (curToken.Type == EOF_TOKEN) {
-                throw NewParseError(command->Token, fmtSprintf("missing closing parenthesis for command '%s'", command->Name.TokenLiteral().c_str()));
+                throw NewParseError(command->Token, fmtSprintf("missing closing parenthesis for command '%s'", command->Name.TokenLiteral()));
             }
 
             if (curToken.Type == COMMA) {
@@ -646,13 +652,13 @@ std::tuple<std::unique_ptr<CommandStatement>, impData> Parser::parseCommandState
                 numOpenParens--;
                 argParts.push_back(curToken.Literal);
             } else if (curToken.Type == FORMAT) {
-                auto [strToken, strValue, strType] = parseFormatStringOperator();
-                strToken.Literal = formatTextTerminator(strValue, strType);
+                auto [strToken, text] = parseFormatStringOperator();
+                strToken.Literal = formatTextTerminator(text.value, text.stringType);
                 impText newImpText;
                 newImpText.command = command.get();
                 newImpText.argPos = int(command->Args.size());
                 newImpText.text = strToken;
-                newImpText.stringType = strType;
+                newImpText.stringType = text.stringType;
                 newImpText.scriptName = scriptName;
                 resultImpData.texts.push_back(newImpText);
                 argParts.push_back("");
@@ -672,7 +678,8 @@ std::tuple<std::unique_ptr<CommandStatement>, impData> Parser::parseCommandState
                 std::string stringType = curToken.Literal;
                 nextToken();
                 if (!IsStringLikeToken(curToken.Type)) {
-                    throw NewParseError(curToken, fmtSprintf("expected a string literal after string type '%s'. Got '%s' instead", stringType.c_str(), curToken.Literal.c_str()));
+                    // Unreachable: the lexer only makes a STRINGTYPE token when a string follows.
+                    throw NewParseError(curToken, fmtSprintf("expected a string literal after string type '%s'. Got '%s' instead", stringType, curToken.Literal));
                 }
                 std::string literal = applyTextReplacements(curToken.Literal);
                 validateTextLineWidth(curToken);
@@ -767,34 +774,32 @@ std::unique_ptr<TextStatement> Parser::parseTextStatement()
     statement->Name.Value = curToken.Literal;
 
     if (std::optional<ParseError> err = expectPeek(LBRACE)) {
-        throw NewRangeParseError(statement->Token, peekToken, fmtSprintf("missing opening curly brace for text '%s'", statement->Name.Value.c_str()));
+        throw NewRangeParseError(statement->Token, peekToken, fmtSprintf("missing opening curly brace for text '%s'", statement->Name.Value));
     }
     nextToken();
 
-    std::string strValue;
-    std::string strType;
+    textValue text;
     if (curToken.Type == PORYSWITCH) {
-        std::tie(strValue, strType) = parsePoryswitchTextStatement();
+        text = parsePoryswitchTextStatement();
     } else {
-        std::tie(strValue, strType) = parseTextValue();
+        text = parseTextValue();
     }
 
-    statement->Value = strValue;
-    statement->StringType = strType;
+    statement->Value = text.value;
+    statement->StringType = text.stringType;
     textStatements.push_back(statement.get());
     if (std::optional<ParseError> err = expectPeek(RBRACE)) {
-        throw NewParseError(peekToken, fmtSprintf("expected closing curly brace for text. Got '%s' instead", peekToken.Literal.c_str()));
+        throw NewParseError(peekToken, fmtSprintf("expected closing curly brace for text. Got '%s' instead", peekToken.Literal));
     }
     return statement;
 }
 
-std::tuple<std::string, std::string> Parser::parseTextValue()
+textValue Parser::parseTextValue()
 {
     if (curToken.Type == FORMAT) {
-        std::string strValue;
-        std::string stringType;
-        std::tie(std::ignore, strValue, stringType) = parseFormatStringOperator();
-        return {formatTextTerminator(strValue, stringType), stringType};
+        auto [strToken, text] = parseFormatStringOperator();
+        text.value = formatTextTerminator(text.value, text.stringType);
+        return text;
     } else if (IsStringLikeToken(curToken.Type)) {
         std::string literal = applyTextReplacements(curToken.Literal);
         validateTextLineWidth(curToken);
@@ -803,13 +808,14 @@ std::tuple<std::string, std::string> Parser::parseTextValue()
         std::string stringType = curToken.Literal;
         nextToken();
         if (!IsStringLikeToken(curToken.Type)) {
-            throw NewParseError(curToken, fmtSprintf("expected a string literal after string type '%s'. Got '%s' instead", stringType.c_str(), curToken.Literal.c_str()));
+            // Unreachable: the lexer only makes a STRINGTYPE token when a string follows.
+            throw NewParseError(curToken, fmtSprintf("expected a string literal after string type '%s'. Got '%s' instead", stringType, curToken.Literal));
         }
         std::string literal = applyTextReplacements(curToken.Literal);
         validateTextLineWidth(curToken);
         return {formatTextTerminator(literal, stringType), stringType};
     } else {
-        throw NewParseError(curToken, fmtSprintf("body of text statement must be a string or formatted string. Got '%s' instead", curToken.Literal.c_str()));
+        throw NewParseError(curToken, fmtSprintf("body of text statement must be a string or formatted string. Got '%s' instead", curToken.Literal));
     }
 }
 
@@ -819,83 +825,78 @@ std::tuple<std::string, std::string> Parser::parsePoryswitchHeader()
         throw NewParseError(curToken, "poryswitch used, but no compile switches were specified with the '-s' option");
     }
     if (std::optional<ParseError> err = expectPeek(LPAREN)) {
-        throw NewParseError(peekToken, fmtSprintf("expected opening parenthesis for poryswitch value. Got '%s' instead", peekToken.Literal.c_str()));
+        throw NewParseError(peekToken, fmtSprintf("expected opening parenthesis for poryswitch value. Got '%s' instead", peekToken.Literal));
     }
     if (std::optional<ParseError> err = expectPeek(IDENT)) {
-        throw NewParseError(peekToken, fmtSprintf("expected poryswitch identifier value. Got '%s' instead", peekToken.Literal.c_str()));
+        throw NewParseError(peekToken, fmtSprintf("expected poryswitch identifier value. Got '%s' instead", peekToken.Literal));
     }
     std::string switchCase = curToken.Literal;
     std::string switchValue;
     if (auto it = compileSwitches.find(switchCase); it != compileSwitches.end()) {
         switchValue = it->second;
     } else if (enableEnvironmentErrors) {
-        throw NewParseError(curToken, fmtSprintf("no poryswitch for '%s' was specified with the '-s' option", switchCase.c_str()));
+        throw NewParseError(curToken, fmtSprintf("no poryswitch for '%s' was specified with the '-s' option", switchCase));
     }
 
     if (std::optional<ParseError> err = expectPeek(RPAREN)) {
-        throw NewParseError(peekToken, fmtSprintf("expected closing parenthesis for poryswitch value. Got '%s' instead", peekToken.Literal.c_str()));
+        throw NewParseError(peekToken, fmtSprintf("expected closing parenthesis for poryswitch value. Got '%s' instead", peekToken.Literal));
     }
     if (std::optional<ParseError> err = expectPeek(LBRACE)) {
-        throw NewParseError(peekToken, fmtSprintf("expected opening curly brace for poryswitch statement. Got '%s' instead", peekToken.Literal.c_str()));
+        throw NewParseError(peekToken, fmtSprintf("expected opening curly brace for poryswitch statement. Got '%s' instead", peekToken.Literal));
     }
     nextToken();
     return {switchCase, switchValue};
 }
 
-std::tuple<std::map<std::string, std::string>, std::map<std::string, std::string>> Parser::parsePoryswitchTextCases()
+std::map<std::string, textValue> Parser::parsePoryswitchTextCases()
 {
-    std::map<std::string, std::string> textCases;
-    std::map<std::string, std::string> textStringTypeCases;
+    std::map<std::string, textValue> textCases;
     Token startToken = curToken;
     while (curToken.Type != RBRACE) {
         if (curToken.Type == EOF_TOKEN) {
             throw NewParseError(startToken, "missing closing curly brace for poryswitch statement");
         }
         if (curToken.Type != IDENT && curToken.Type != INT) {
-            throw NewParseError(curToken, fmtSprintf("invalid poryswitch case '%s'. Expected a simple identifier", curToken.Literal.c_str()));
+            throw NewParseError(curToken, fmtSprintf("invalid poryswitch case '%s'. Expected a simple identifier", curToken.Literal));
         }
         std::string caseValue = curToken.Literal;
         nextToken();
         if (curToken.Type == COLON || curToken.Type == LBRACE) {
             bool usedBrace = curToken.Type == LBRACE;
             nextToken();
-            auto [strValue, strType] = parseTextValue();
-            textCases[caseValue] = strValue;
-            textStringTypeCases[caseValue] = strType;
+            textCases[caseValue] = parseTextValue();
             nextToken();
             if (usedBrace) {
                 if (curToken.Type != RBRACE) {
-                    throw NewParseError(startToken, fmtSprintf("missing closing curly brace for poryswitch case '%s'", caseValue.c_str()));
+                    throw NewParseError(startToken, fmtSprintf("missing closing curly brace for poryswitch case '%s'", caseValue));
                 }
                 nextToken();
             }
         } else {
-            throw NewParseError(curToken, fmtSprintf("invalid token '%s' after poryswitch case '%s'. Expected ':' or '{'", curToken.Literal.c_str(), caseValue.c_str()));
+            throw NewParseError(curToken, fmtSprintf("invalid token '%s' after poryswitch case '%s'. Expected ':' or '{'", curToken.Literal, caseValue));
         }
     }
-    return {textCases, textStringTypeCases};
+    return textCases;
 }
 
-std::tuple<std::string, std::string> Parser::parsePoryswitchTextStatement()
+textValue Parser::parsePoryswitchTextStatement()
 {
     Token startToken = curToken;
     auto [switchCase, switchValue] = parsePoryswitchHeader();
-    auto [cases, strTypeCases] = parsePoryswitchTextCases();
-    std::string strTypeValue;
-    std::string strValue;
+    std::map<std::string, textValue> cases = parsePoryswitchTextCases();
+    textValue text;
     auto it = cases.find(switchValue);
     if (it == cases.end()) {
         it = cases.find("_");
         if (it == cases.end() && enableEnvironmentErrors) {
-            throw NewParseError(startToken, fmtSprintf("no poryswitch case found for '%s=%s', which was specified with the '-s' option", switchCase.c_str(), switchValue.c_str()));
+            throw NewParseError(startToken, fmtSprintf("no poryswitch case found for '%s=%s', which was specified with the '-s' option", switchCase, switchValue));
         }
     }
     if (it != cases.end()) {
-        strValue = it->second;
-        // Go looks up switchValue here, which has no string type when the '_' case was used.
-        strTypeValue = strTypeCases[it->first];
+        // Go looks up the string type of switchValue, which has none when the '_' case was used.
+        text = it->second;
     }
-    return {strValue, strTypeValue};
+    return text;
 }
 
 std::unique_ptr<MovementStatement> Parser::parseMovementStatement()
@@ -912,7 +913,7 @@ std::unique_ptr<MovementStatement> Parser::parseMovementStatement()
     statement->Name.Value = curToken.Literal;
 
     if (std::optional<ParseError> err = expectPeek(LBRACE)) {
-        throw NewRangeParseError(statement->Token, peekToken, fmtSprintf("missing opening curly brace for movement '%s'", statement->Name.Value.c_str()));
+        throw NewRangeParseError(statement->Token, peekToken, fmtSprintf("missing opening curly brace for movement '%s'", statement->Name.Value));
     }
     nextToken();
     statement->MovementCommands = parseMovementValue(this, true, RBRACE);
@@ -936,17 +937,17 @@ static std::vector<Token> parseMovementValue(Parser* p, bool allowMultiple, cons
             if (p->curToken.Type == MUL) {
                 p->nextToken();
                 if (p->curToken.Type != INT) {
-                    throw NewParseError(p->curToken, fmtSprintf("expected multiplier number for movement command, but got '%s' instead", p->curToken.Literal.c_str()));
+                    throw NewParseError(p->curToken, fmtSprintf("expected multiplier number for movement command, but got '%s' instead", p->curToken.Literal));
                 }
                 auto [num, err] = strconvParseInt(p->curToken.Literal);
                 if (!err.empty()) {
-                    throw NewParseError(p->curToken, fmtSprintf("invalid movement multiplier integer '%s': %s", p->curToken.Literal.c_str(), err.c_str()));
+                    throw NewParseError(p->curToken, fmtSprintf("invalid movement multiplier integer '%s': %s", p->curToken.Literal, err));
                 }
                 if (num <= 0) {
-                    throw NewParseError(p->curToken, fmtSprintf("movement multiplier must be a positive integer, but got '%s' instead", p->curToken.Literal.c_str()));
+                    throw NewParseError(p->curToken, fmtSprintf("movement multiplier must be a positive integer, but got '%s' instead", p->curToken.Literal));
                 }
                 if (num > 9999) {
-                    throw NewParseError(p->curToken, fmtSprintf("movement multiplier '%s' is too large. Maximum is 9999", p->curToken.Literal.c_str()));
+                    throw NewParseError(p->curToken, fmtSprintf("movement multiplier '%s' is too large. Maximum is 9999", p->curToken.Literal));
                 }
                 int64_t i = 0;
                 for (i = 0; i < num; i++) {
@@ -961,7 +962,7 @@ static std::vector<Token> parseMovementValue(Parser* p, bool allowMultiple, cons
             // just ignore commas, since that will probably be a common occurence
             p->nextToken();
         } else {
-            throw NewParseError(p->curToken, fmtSprintf("expected movement command, but got '%s' instead", p->curToken.Literal.c_str()));
+            throw NewParseError(p->curToken, fmtSprintf("expected movement command, but got '%s' instead", p->curToken.Literal));
         }
         if (!allowMultiple) {
             break;
@@ -980,7 +981,7 @@ std::vector<Token> Parser::parsePoryswitchListStatement(const poryswitchListValu
     if (it == cases.end()) {
         it = cases.find("_");
         if (it == cases.end() && enableEnvironmentErrors) {
-            throw NewParseError(startToken, fmtSprintf("no poryswitch case found for '%s=%s', which was specified with the '-s' option", switchCase.c_str(), switchValue.c_str()));
+            throw NewParseError(startToken, fmtSprintf("no poryswitch case found for '%s=%s', which was specified with the '-s' option", switchCase, switchValue));
         }
     }
     if (it != cases.end()) {
@@ -999,7 +1000,7 @@ std::map<std::string, std::vector<Token>> Parser::parsePoryswitchListCases(const
             throw NewParseError(startToken, "missing closing curly braces for poryswitch statement");
         }
         if (curToken.Type != IDENT && curToken.Type != INT) {
-            throw NewParseError(curToken, fmtSprintf("invalid poryswitch case '%s'. Expected a simple identifier", curToken.Literal.c_str()));
+            throw NewParseError(curToken, fmtSprintf("invalid poryswitch case '%s'. Expected a simple identifier", curToken.Literal));
         }
         std::string caseValue = curToken.Literal;
         nextToken();
@@ -1010,12 +1011,13 @@ std::map<std::string, std::vector<Token>> Parser::parsePoryswitchListCases(const
             listCases[caseValue] = listItems;
             if (usedBrace) {
                 if (curToken.Type != RBRACE) {
-                    throw NewParseError(curToken, fmtSprintf("missing closing curly brace for poryswitch case '%s'", caseValue.c_str()));
+                    // Unreachable: a braced case is parsed up to its closing brace.
+                    throw NewParseError(curToken, fmtSprintf("missing closing curly brace for poryswitch case '%s'", caseValue));
                 }
                 nextToken();
             }
         } else {
-            throw NewParseError(curToken, fmtSprintf("invalid token '%s' after poryswitch case '%s'. Expected ':' or '{'", curToken.Literal.c_str(), caseValue.c_str()));
+            throw NewParseError(curToken, fmtSprintf("invalid token '%s' after poryswitch case '%s'. Expected ':' or '{'", curToken.Literal, caseValue));
         }
     }
     return listCases;
@@ -1035,7 +1037,7 @@ std::unique_ptr<MartStatement> Parser::parseMartStatement()
     statement->Name.Value = curToken.Literal;
 
     if (std::optional<ParseError> err = expectPeek(LBRACE)) {
-        throw NewRangeParseError(statement->Token, peekToken, fmtSprintf("missing opening curly brace for mart '%s'", statement->Name.Value.c_str()));
+        throw NewRangeParseError(statement->Token, peekToken, fmtSprintf("missing opening curly brace for mart '%s'", statement->Name.Value));
     }
     nextToken();
     statement->TokenItems = parseMartValue(this, true);
@@ -1057,7 +1059,7 @@ static std::vector<Token> parseMartValue(Parser* p, bool allowMultiple)
             martCommands.push_back(p->curToken);
             p->nextToken();
         } else {
-            throw NewParseError(p->curToken, fmtSprintf("expected mart item, but got '%s' instead", p->curToken.Literal.c_str()));
+            throw NewParseError(p->curToken, fmtSprintf("expected mart item, but got '%s' instead", p->curToken.Literal));
         }
         if (!allowMultiple) {
             break;
@@ -1082,19 +1084,19 @@ std::tuple<std::unique_ptr<MapScriptsStatement>, impData> Parser::parseMapscript
     impData resultImpData;
 
     if (std::optional<ParseError> err = expectPeek(LBRACE)) {
-        throw NewRangeParseError(mapscriptsToken, peekToken, fmtSprintf("missing opening curly brace for mapscripts '%s'", statement->Name.Value.c_str()));
+        throw NewRangeParseError(mapscriptsToken, peekToken, fmtSprintf("missing opening curly brace for mapscripts '%s'", statement->Name.Value));
     }
     nextToken();
 
     while (curToken.Type != RBRACE) {
         if (curToken.Type != IDENT) {
-            throw NewParseError(curToken, fmtSprintf("expected map script type, but got '%s' instead", curToken.Literal.c_str()));
+            throw NewParseError(curToken, fmtSprintf("expected map script type, but got '%s' instead", curToken.Literal));
         }
         Token mapScriptTypeToken = curToken;
         nextToken();
         if (curToken.Type == COLON) {
             if (std::optional<ParseError> err = expectPeek(IDENT)) {
-                throw NewParseError(peekToken, fmtSprintf("expected map script label after ':', but got '%s' instead", peekToken.Literal.c_str()));
+                throw NewParseError(peekToken, fmtSprintf("expected map script label after ':', but got '%s' instead", peekToken.Literal));
             }
             MapScript newMapScript;
             newMapScript.Type = mapScriptTypeToken;
@@ -1105,7 +1107,7 @@ std::tuple<std::unique_ptr<MapScriptsStatement>, impData> Parser::parseMapscript
         } else if (curToken.Type == LBRACE) {
             Token braceToken = curToken;
             nextToken();
-            std::string scriptName = fmtSprintf("%s_%s", statement->Name.Value.c_str(), mapScriptTypeToken.Literal.c_str());
+            std::string scriptName = fmtSprintf("%s_%s", statement->Name.Value, mapScriptTypeToken.Literal);
             auto [blockStmt, stmtImpData] = parseBlockStatement(scriptName, braceToken);
             resultImpData.add(stmtImpData);
             MapScript newMapScript;
@@ -1160,7 +1162,7 @@ std::tuple<std::unique_ptr<MapScriptsStatement>, impData> Parser::parseMapscript
                 conditionToken.Literal = conditionValue;
                 if (curToken.Type == COLON) {
                     if (std::optional<ParseError> err = expectPeek(IDENT)) {
-                        throw NewParseError(peekToken, fmtSprintf("expected map script label after ':', but got '%s' instead", peekToken.Literal.c_str()));
+                        throw NewParseError(peekToken, fmtSprintf("expected map script label after ':', but got '%s' instead", peekToken.Literal));
                     }
                     TableMapScriptEntry newTableMapScriptEntry;
                     newTableMapScriptEntry.Condition = conditionToken;
@@ -1172,7 +1174,7 @@ std::tuple<std::unique_ptr<MapScriptsStatement>, impData> Parser::parseMapscript
                 } else if (curToken.Type == LBRACE) {
                     Token braceToken = curToken;
                     nextToken();
-                    std::string scriptName = fmtSprintf("%s_%s_%d", statement->Name.Value.c_str(), mapScriptTypeToken.Literal.c_str(), i);
+                    std::string scriptName = fmtSprintf("%s_%s_%d", statement->Name.Value, mapScriptTypeToken.Literal, i);
                     auto [blockStmt, stmtImpData] = parseBlockStatement(scriptName, braceToken);
                     resultImpData.add(stmtImpData);
                     TableMapScriptEntry newTableMapScriptEntry;
@@ -1190,12 +1192,12 @@ std::tuple<std::unique_ptr<MapScriptsStatement>, impData> Parser::parseMapscript
             }
             TableMapScript newTableMapScript;
             newTableMapScript.Type = mapScriptTypeToken;
-            newTableMapScript.Name = fmtSprintf("%s_%s", statement->Name.Value.c_str(), mapScriptTypeToken.Literal.c_str());
+            newTableMapScript.Name = fmtSprintf("%s_%s", statement->Name.Value, mapScriptTypeToken.Literal);
             newTableMapScript.Entries = std::move(tableEntries);
             statement->TableMapScripts.push_back(std::move(newTableMapScript));
             nextToken();
         } else {
-            throw NewParseError(curToken, fmtSprintf("expected ':', '[', or '{' after map script type '%s', but got '%s' instead", mapScriptTypeToken.Literal.c_str(), curToken.Literal.c_str()));
+            throw NewParseError(curToken, fmtSprintf("expected ':', '[', or '{' after map script type '%s', but got '%s' instead", mapScriptTypeToken.Literal, curToken.Literal));
         }
     }
 
@@ -1225,34 +1227,28 @@ static const std::set<std::string> namedParameters = {
     formatParamCursorOverlapWidth,
 };
 
-std::tuple<Token, std::string, std::string> Parser::parseFormatStringOperator()
+std::tuple<Token, textValue> Parser::parseFormatStringOperator()
 {
     // Go leaves this empty until a font id is given, so an unknown default font is reported at line 0.
     Token fontIdToken = curToken;
     if (std::optional<ParseError> err = expectPeek(LPAREN)) {
         throw NewRangeParseError(curToken, peekToken, "format operator must begin with an open parenthesis '('");
     }
-    std::string stringType = "";
+    textValue text;
     if (peekTokenIs(STRINGTYPE)) {
         nextToken();
-        stringType = curToken.Literal;
+        text.stringType = curToken.Literal;
     }
     if (peekToken.Type == AUTOSTRING) {
         throw NewParseError(peekToken, "auto strings cannot be used with format()");
     }
     if (std::optional<ParseError> err = expectPeek(STRING)) {
-        throw NewParseError(peekToken, fmtSprintf("invalid format() argument '%s'. Expected a string literal", peekToken.Literal.c_str()));
+        throw NewParseError(peekToken, fmtSprintf("invalid format() argument '%s'. Expected a string literal", peekToken.Literal));
     }
     Token textToken = curToken;
     textToken.Literal = applyTextReplacements(textToken.Literal);
     std::string fontID;
-    if (!fonts.has_value()) {
-        auto [fc, err] = LoadFontConfig(fontConfigFilepath);
-        if (!err.empty() && enableEnvironmentErrors) {
-            std::cerr << fmtSprintf("PORYSCRIPT WARNING: Failed to load fonts JSON config file. Text auto-formatting will not work. Please specify a valid font config filepath with -fc option. '%s'\n", err.c_str());
-        }
-        fonts = fc;
-    }
+    loadFonts(true);
     if (fontID.empty()) {
         if (!defaultFontID.empty()) {
             fontID = defaultFontID;
@@ -1283,24 +1279,22 @@ std::tuple<Token, std::string, std::string> Parser::parseFormatStringOperator()
                 if (peekTokenIs(COMMA) && !peek2TokenIs(IDENT)) {
                     nextToken();
                     if (std::optional<ParseError> err = expectPeek(INT)) {
-                        throw NewParseError(peekToken, fmtSprintf("invalid format() maxLineLength '%s'. Expected integer", peekToken.Literal.c_str()));
+                        throw NewParseError(peekToken, fmtSprintf("invalid format() maxLineLength '%s'. Expected integer", peekToken.Literal));
                     }
-                    int64_t num = 0;
-                    std::tie(num, std::ignore) = strconvParseInt(curToken.Literal);
+                    auto [num, err] = strconvParseInt(curToken.Literal);
                     maxLineLength = int(num);
                     // Go doesn't record the second unnamed parameter, so it misses a duplicate.
                     specifiedParams.insert(formatParamMaxLineLength);
                 }
             } else {
                 nextToken();
-                int64_t num = 0;
-                std::tie(num, std::ignore) = strconvParseInt(curToken.Literal);
+                auto [num, err] = strconvParseInt(curToken.Literal);
                 maxLineLength = int(num);
                 specifiedParams.insert(formatParamMaxLineLength);
                 if (peekTokenIs(COMMA) && !peek2TokenIs(IDENT)) {
                     nextToken();
                     if (std::optional<ParseError> err = expectPeek(STRING)) {
-                        throw NewParseError(peekToken, fmtSprintf("invalid format() fontId '%s'. Expected string", peekToken.Literal.c_str()));
+                        throw NewParseError(peekToken, fmtSprintf("invalid format() fontId '%s'. Expected string", peekToken.Literal));
                     }
                     fontID = curToken.Literal;
                     fontIdToken = curToken;
@@ -1320,58 +1314,55 @@ std::tuple<Token, std::string, std::string> Parser::parseFormatStringOperator()
                 hadParam = true;
                 nextToken();
                 if (namedParameters.count(curToken.Literal) == 0) {
-                    throw NewParseError(curToken, fmtSprintf("invalid format() named parameter '%s'", curToken.Literal.c_str()));
+                    throw NewParseError(curToken, fmtSprintf("invalid format() named parameter '%s'", curToken.Literal));
                 }
                 Token paramToken = curToken;
                 std::string paramName = curToken.Literal;
                 if (std::optional<ParseError> err = expectPeek(ASSIGN)) {
-                    throw NewParseError(peekToken, fmtSprintf("missing '=' after format() named parameter '%s'", paramName.c_str()));
+                    throw NewParseError(peekToken, fmtSprintf("missing '=' after format() named parameter '%s'", paramName));
                 }
                 if (specifiedParams.count(paramName) > 0) {
-                    throw NewParseError(paramToken, fmtSprintf("duplicate parameter '%s'", paramName.c_str()));
+                    throw NewParseError(paramToken, fmtSprintf("duplicate parameter '%s'", paramName));
                 }
 
                 specifiedParams.insert(paramName);
                 if (paramName == formatParamFontId) {
                     if (std::optional<ParseError> err = expectPeek(STRING)) {
-                        throw NewParseError(peekToken, fmtSprintf("invalid %s '%s'. Expected string", formatParamFontId.c_str(), peekToken.Literal.c_str()));
+                        throw NewParseError(peekToken, fmtSprintf("invalid %s '%s'. Expected string", formatParamFontId, peekToken.Literal));
                     }
                     fontID = curToken.Literal;
                     fontIdToken = curToken;
                 } else if (paramName == formatParamMaxLineLength) {
                     if (std::optional<ParseError> err = expectPeek(INT)) {
-                        throw NewParseError(peekToken, fmtSprintf("invalid %s '%s'. Expected integer", formatParamMaxLineLength.c_str(), peekToken.Literal.c_str()));
+                        throw NewParseError(peekToken, fmtSprintf("invalid %s '%s'. Expected integer", formatParamMaxLineLength, peekToken.Literal));
                     }
-                    int64_t num = 0;
-                    std::tie(num, std::ignore) = strconvParseInt(curToken.Literal);
+                    auto [num, err] = strconvParseInt(curToken.Literal);
                     maxLineLength = int(num);
                 } else if (paramName == formatParamNumLines) {
                     if (std::optional<ParseError> err = expectPeek(INT)) {
-                        throw NewParseError(peekToken, fmtSprintf("invalid %s '%s'. Expected integer", formatParamNumLines.c_str(), peekToken.Literal.c_str()));
+                        throw NewParseError(peekToken, fmtSprintf("invalid %s '%s'. Expected integer", formatParamNumLines, peekToken.Literal));
                     }
-                    int64_t num = 0;
-                    std::tie(num, std::ignore) = strconvParseInt(curToken.Literal);
+                    auto [num, err] = strconvParseInt(curToken.Literal);
                     numLines = int(num);
                 } else if (paramName == formatParamCursorOverlapWidth) {
                     if (std::optional<ParseError> err = expectPeek(INT)) {
-                        throw NewParseError(peekToken, fmtSprintf("invalid %s '%s'. Expected integer", formatParamCursorOverlapWidth.c_str(), peekToken.Literal.c_str()));
+                        throw NewParseError(peekToken, fmtSprintf("invalid %s '%s'. Expected integer", formatParamCursorOverlapWidth, peekToken.Literal));
                     }
-                    int64_t num = 0;
-                    std::tie(num, std::ignore) = strconvParseInt(curToken.Literal);
+                    auto [num, err] = strconvParseInt(curToken.Literal);
                     cursorOverlapWidth = int(num);
                 }
 
                 if (peekTokenIs(COMMA)) {
                     nextToken();
                     if (!(peekTokenIs(IDENT) || peekTokenIs(RPAREN))) {
-                        throw NewParseError(peekToken, fmtSprintf("invalid parameter '%s'. Expected named parameter", peekToken.Literal.c_str()));
+                        throw NewParseError(peekToken, fmtSprintf("invalid parameter '%s'. Expected named parameter", peekToken.Literal));
                     }
                 }
             }
         }
 
         if (!hadParam) {
-            throw NewParseError(peekToken, fmtSprintf("invalid format() parameter '%s'", peekToken.Literal.c_str()));
+            throw NewParseError(peekToken, fmtSprintf("invalid format() parameter '%s'", peekToken.Literal));
         }
     }
     if (std::optional<ParseError> err = expectPeek(RPAREN)) {
@@ -1390,7 +1381,7 @@ std::tuple<Token, std::string, std::string> Parser::parseFormatStringOperator()
         numLines = font.NumLines;
         if (numLines <= 0) {
             if (enableEnvironmentErrors) {
-                std::cerr << fmtSprintf("PORYSCRIPT WARNING: Font id '%s' has no 'numLines' in the font config file '%s'. Update the font config to include a 'numLines' value for that font. Defaulting to numLines=2 for now.\n", fontID.c_str(), fontConfigFilepath.c_str());
+                std::cerr << fmtSprintf("PORYSCRIPT WARNING: Font id '%s' has no 'numLines' in the font config file '%s'. Update the font config to include a 'numLines' value for that font. Defaulting to numLines=2 for now.\n", fontID, fontConfigFilepath);
             }
             numLines = 2;
         }
@@ -1399,11 +1390,14 @@ std::tuple<Token, std::string, std::string> Parser::parseFormatStringOperator()
         cursorOverlapWidth = font.CursorOverlapWidth;
     }
 
-    auto [formatted, err] = fonts->FormatText(textToken.Literal, maxLineLength, cursorOverlapWidth, fontID, numLines);
-    if (!err.empty() && enableEnvironmentErrors) {
-        throw NewParseError(fontIdToken, err);
+    try {
+        text.value = fonts->FormatText(textToken.Literal, maxLineLength, cursorOverlapWidth, fontID, numLines);
+    } catch (const std::runtime_error& e) {
+        if (enableEnvironmentErrors) {
+            throw NewParseError(fontIdToken, e.what());
+        }
     }
-    return {textToken, formatted, stringType};
+    return {textToken, text};
 }
 
 std::tuple<std::unique_ptr<IfStatement>, impData> Parser::parseIfStatement(const std::string& scriptName)
@@ -1490,7 +1484,7 @@ std::tuple<std::unique_ptr<DoWhileStatement>, impData> Parser::parseDoWhileState
     auto [boolExpression, expressionImpData] = parseBooleanExpression(false, false, scriptName);
     // Go accepts any token here.
     if (curToken.Type != RPAREN) {
-        throw NewParseError(curToken, fmtSprintf("expected ')', '&&', or '||' after boolean expression, but got '%s' instead", curToken.Literal.c_str()));
+        throw NewParseError(curToken, fmtSprintf("expected ')', '&&', or '||' after boolean expression, but got '%s' instead", curToken.Literal));
     }
     resultImpData.add(expressionImpData);
     expression->Expression = std::move(boolExpression);
@@ -1539,10 +1533,7 @@ std::tuple<std::unique_ptr<SwitchStatement>, std::unique_ptr<CommandStatement>, 
     if (std::optional<ParseError> err = expectPeek(LPAREN)) {
         throw NewRangeParseError(curToken, peekToken, "missing opening parenthesis of switch statement operand");
     }
-    std::optional<std::string> autoVarOperand;
-    std::unique_ptr<CommandStatement> preambleStatement;
-    impData autovarImpData;
-    std::tie(autoVarOperand, preambleStatement, autovarImpData) = expectPeekVarOrAutoVar(scriptName);
+    auto [autoVarOperand, preambleStatement, autovarImpData] = expectPeekVarOrAutoVar(scriptName);
     resultImpData.add(autovarImpData);
 
     if (!autoVarOperand.has_value()) {
@@ -1559,7 +1550,7 @@ std::tuple<std::unique_ptr<SwitchStatement>, std::unique_ptr<CommandStatement>, 
         nextToken();
         // Go accepts any token here.
         if (curToken.Type != RPAREN) {
-            throw NewParseError(curToken, fmtSprintf("missing closing parenthesis of switch statement value. Got '%s' instead", curToken.Literal.c_str()));
+            throw NewParseError(curToken, fmtSprintf("missing closing parenthesis of switch statement value. Got '%s' instead", curToken.Literal));
         }
         operandToken.Literal = stringsJoin(parts, " ");
         statement->Operand = operandToken;
@@ -1596,7 +1587,7 @@ std::tuple<std::unique_ptr<SwitchStatement>, std::unique_ptr<CommandStatement>, 
             }
             std::string caseValue = stringsJoin(parts, " ");
             if (caseValues[caseValue]) {
-                throw NewRangeParseError(caseToken, curToken, fmtSprintf("duplicate switch cases detected for case '%s'", caseValue.c_str()));
+                throw NewRangeParseError(caseToken, curToken, fmtSprintf("duplicate switch cases detected for case '%s'", caseValue));
             }
             caseValues[caseValue] = true;
             nextToken();
@@ -1625,7 +1616,7 @@ std::tuple<std::unique_ptr<SwitchStatement>, std::unique_ptr<CommandStatement>, 
             statement->DefaultCase = std::make_unique<SwitchCase>();
             statement->DefaultCase->Body = body;
         } else {
-            throw NewParseError(curToken, fmtSprintf("invalid start of switch case '%s'. Expected 'case' or 'default'", curToken.Literal.c_str()));
+            throw NewParseError(curToken, fmtSprintf("invalid start of switch case '%s'. Expected 'case' or 'default'", curToken.Literal));
         }
     }
 
@@ -1650,7 +1641,7 @@ std::tuple<std::unique_ptr<ConditionExpression>, impData> Parser::parseCondition
         auto [boolExpression, expressionImpData] = parseBooleanExpression(false, false, scriptName);
         // Go accepts any token here.
         if (curToken.Type != RPAREN) {
-            throw NewParseError(curToken, fmtSprintf("expected ')', '&&', or '||' after boolean expression, but got '%s' instead", curToken.Literal.c_str()));
+            throw NewParseError(curToken, fmtSprintf("expected ')', '&&', or '||' after boolean expression, but got '%s' instead", curToken.Literal));
         }
         resultImpData.add(expressionImpData);
         expression->Expression = std::move(boolExpression);
@@ -1796,7 +1787,7 @@ std::tuple<std::unique_ptr<OperatorExpression>, impData> Parser::parseLeafBoolea
 
     bool isAutoVar = peekTokenIsAutoVar();
     if (!peekTokenIs(VAR) && !isAutoVar && !peekTokenIs(FLAG) && !peekTokenIs(DEFEATED)) {
-        throw NewParseError(peekToken, fmtSprintf("left side of binary expression must be var(), flag(), defeated(), or autovar command. Instead, found '%s'", peekToken.Literal.c_str()));
+        throw NewParseError(peekToken, fmtSprintf("left side of binary expression must be var(), flag(), defeated(), or autovar command. Instead, found '%s'", peekToken.Literal));
     }
 
     impData resultImpData;
@@ -1805,10 +1796,10 @@ std::tuple<std::unique_ptr<OperatorExpression>, impData> Parser::parseLeafBoolea
         Token operatorToken = curToken;
         operatorExpression->Type = operatorToken.Type;
         if (std::optional<ParseError> err = expectPeek(LPAREN)) {
-            throw NewRangeParseError(operatorToken, peekToken, fmtSprintf("missing opening parenthesis for condition operator '%s'", operatorExpression->Type.c_str()));
+            throw NewRangeParseError(operatorToken, peekToken, fmtSprintf("missing opening parenthesis for condition operator '%s'", operatorExpression->Type));
         }
         if (peekToken.Type == RPAREN) {
-            throw NewRangeParseError(operatorToken, peekToken, fmtSprintf("missing value for condition operator '%s'", operatorExpression->Type.c_str()));
+            throw NewRangeParseError(operatorToken, peekToken, fmtSprintf("missing value for condition operator '%s'", operatorExpression->Type));
         }
         nextToken();
         std::vector<std::string> parts;
@@ -1823,10 +1814,7 @@ std::tuple<std::unique_ptr<OperatorExpression>, impData> Parser::parseLeafBoolea
         operandToken.Literal = stringsJoin(parts, " ");
         operatorExpression->Operand = operandToken;
     } else {
-        std::optional<std::string> autoVarOperand;
-        std::unique_ptr<CommandStatement> preambleStatement;
-        impData autoVarImpData;
-        std::tie(autoVarOperand, preambleStatement, autoVarImpData) = expectPeekVarOrAutoVar(scriptName);
+        auto [autoVarOperand, preambleStatement, autoVarImpData] = expectPeekVarOrAutoVar(scriptName);
         operatorExpression->Type = VAR;
         // Go leaves the operand's position empty, so its line marker says line 0.
         operatorExpression->Operand = preambleStatement->Token;
@@ -1934,11 +1922,11 @@ void Parser::parseConditionFlagLikeOperator(OperatorExpression* expression, cons
     nextToken();
 
     if (curToken.Type == RPAREN) {
-        throw NewRangeParseError(operatorToken, curToken, fmtSprintf("missing comparison value for %s operator", operatorName.c_str()));
+        throw NewRangeParseError(operatorToken, curToken, fmtSprintf("missing comparison value for %s operator", operatorName));
     }
 
     if (curToken.Type != TRUE && curToken.Type != FALSE) {
-        throw NewParseError(curToken, fmtSprintf("invalid %s comparison value '%s'. Only TRUE and FALSE are allowed", operatorName.c_str(), curToken.Literal.c_str()));
+        throw NewParseError(curToken, fmtSprintf("invalid %s comparison value '%s'. Only TRUE and FALSE are allowed", operatorName, curToken.Literal));
     }
     expression->ComparisonValue = curToken.Type;
     nextToken();
@@ -1967,63 +1955,49 @@ std::tuple<std::vector<std::unique_ptr<Statement>>, impData> Parser::parsePorysw
 {
     Token startToken = curToken;
     auto [switchCase, switchValue] = parsePoryswitchHeader();
-    auto [cases, caseImpData] = parsePoryswitchStatementCases(scriptName);
-    std::vector<std::unique_ptr<Statement>> statements;
-    auto statementsIt = cases.find(switchValue);
-    if (statementsIt == cases.end()) {
-        statementsIt = cases.find("_");
-        if (statementsIt == cases.end() && enableEnvironmentErrors) {
-            throw NewParseError(startToken, fmtSprintf("no poryswitch case found for '%s=%s', which was specified with the '-s' option", switchCase.c_str(), switchValue.c_str()));
+    std::map<std::string, std::tuple<std::vector<std::unique_ptr<Statement>>, impData>> cases = parsePoryswitchStatementCases(scriptName);
+    auto it = cases.find(switchValue);
+    if (it == cases.end()) {
+        it = cases.find("_");
+        if (it == cases.end() && enableEnvironmentErrors) {
+            throw NewParseError(startToken, fmtSprintf("no poryswitch case found for '%s=%s', which was specified with the '-s' option", switchCase, switchValue));
         }
     }
-    if (statementsIt != cases.end()) {
-        statements = std::move(statementsIt->second);
+    if (it != cases.end()) {
+        return std::move(it->second);
     }
-    impData resultImpData;
-    auto impDataIt = caseImpData.find(switchValue);
-    if (impDataIt == caseImpData.end()) {
-        impDataIt = caseImpData.find("_");
-        if (impDataIt == caseImpData.end() && enableEnvironmentErrors) {
-            throw NewParseError(startToken, fmtSprintf("no poryswitch case found for '%s=%s', which was specified with the '-s' option", switchCase.c_str(), switchValue.c_str()));
-        }
-    }
-    if (impDataIt != caseImpData.end()) {
-        resultImpData = impDataIt->second;
-    }
-    return {std::move(statements), resultImpData};
+    return {};
 }
 
-std::tuple<std::map<std::string, std::vector<std::unique_ptr<Statement>>>, std::map<std::string, impData>> Parser::parsePoryswitchStatementCases(const std::string& scriptName)
+std::map<std::string, std::tuple<std::vector<std::unique_ptr<Statement>>, impData>> Parser::parsePoryswitchStatementCases(const std::string& scriptName)
 {
-    std::map<std::string, std::vector<std::unique_ptr<Statement>>> statementCases;
-    std::map<std::string, impData> impDatas;
+    std::map<std::string, std::tuple<std::vector<std::unique_ptr<Statement>>, impData>> statementCases;
     Token startToken = curToken;
     while (curToken.Type != RBRACE) {
         if (curToken.Type == EOF_TOKEN) {
             throw NewParseError(startToken, "missing closing curly braces for poryswitch statement");
         }
         if (curToken.Type != IDENT && curToken.Type != INT) {
-            throw NewParseError(curToken, fmtSprintf("invalid poryswitch case '%s'. Expected a simple identifier", curToken.Literal.c_str()));
+            throw NewParseError(curToken, fmtSprintf("invalid poryswitch case '%s'. Expected a simple identifier", curToken.Literal));
         }
         Token caseToken = curToken;
         nextToken();
         if (curToken.Type == COLON || curToken.Type == LBRACE) {
             bool usedBrace = curToken.Type == LBRACE;
             nextToken();
-            auto [statements, stmtImpData] = parsePoryswitchStatements(scriptName, usedBrace);
-            statementCases[caseToken.Literal] = std::move(statements);
-            impDatas[caseToken.Literal] = stmtImpData;
+            statementCases[caseToken.Literal] = parsePoryswitchStatements(scriptName, usedBrace);
             if (usedBrace) {
                 if (curToken.Type != RBRACE) {
-                    throw NewParseError(caseToken, fmtSprintf("missing closing curly brace for poryswitch case '%s'", caseToken.Literal.c_str()));
+                    // Unreachable: a braced case is parsed up to its closing brace.
+                    throw NewParseError(caseToken, fmtSprintf("missing closing curly brace for poryswitch case '%s'", caseToken.Literal));
                 }
                 nextToken();
             }
         } else {
-            throw NewParseError(curToken, fmtSprintf("invalid token '%s' after poryswitch case '%s'. Expected ':' or '{'", curToken.Literal.c_str(), caseToken.Literal.c_str()));
+            throw NewParseError(curToken, fmtSprintf("invalid token '%s' after poryswitch case '%s'. Expected ':' or '{'", curToken.Literal, caseToken.Literal));
         }
     }
-    return {std::move(statementCases), impDatas};
+    return statementCases;
 }
 
 std::tuple<std::vector<std::unique_ptr<Statement>>, impData> Parser::parsePoryswitchStatements(const std::string& scriptName, bool allowMultiple)
@@ -2057,14 +2031,14 @@ void Parser::parseConstant()
 {
     Token initialToken = curToken;
     if (std::optional<ParseError> err = expectPeek(IDENT)) {
-        throw NewParseError(peekToken, fmtSprintf("expected identifier after const, but got '%s' instead", peekToken.Literal.c_str()));
+        throw NewParseError(peekToken, fmtSprintf("expected identifier after const, but got '%s' instead", peekToken.Literal));
     }
     std::string constName = curToken.Literal;
     if (constants.count(constName) > 0) {
-        throw NewParseError(curToken, fmtSprintf("duplicate const '%s'. Must use unique const names", constName.c_str()));
+        throw NewParseError(curToken, fmtSprintf("duplicate const '%s'. Must use unique const names", constName));
     }
     if (std::optional<ParseError> err = expectPeek(ASSIGN)) {
-        throw NewParseError(curToken, fmtSprintf("missing equals sign after const name '%s'", constName.c_str()));
+        throw NewParseError(curToken, fmtSprintf("missing equals sign after const name '%s'", constName));
     }
     Token equalsToken = curToken;
 
@@ -2082,7 +2056,7 @@ void Parser::parseConstant()
     }
 
     if (sb.empty()) {
-        throw NewRangeParseError(initialToken, equalsToken, fmtSprintf("missing value for const '%s'", constName.c_str()));
+        throw NewRangeParseError(initialToken, equalsToken, fmtSprintf("missing value for const '%s'", constName));
     }
     constants[constName] = sb;
 }

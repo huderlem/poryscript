@@ -6,7 +6,6 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
-#include <tuple>
 #include <vector>
 
 #ifdef _WIN32
@@ -53,7 +52,7 @@ std::string mapOption::Set(const std::string& value)
 {
     std::vector<std::string> result = stringsSplitN(value, "=", 2);
     if (result.size() != 2) {
-        return fmtSprintf("expected key-value option to be separated by '=', but got '%s' instead", value.c_str());
+        return fmtSprintf("expected key-value option to be separated by '=', but got '%s' instead", value);
     }
     opt[result[0]] = result[1];
     return "";
@@ -109,18 +108,10 @@ static options parseOptions(const std::vector<std::string>& args)
 
 static std::string getInput(const std::string& filepath)
 {
-    std::string bytes;
-    std::string err;
     if (filepath.empty()) {
-        std::tie(bytes, err) = ioutilReadAll(stdin, "/dev/stdin");
-    } else {
-        std::tie(bytes, err) = ioutilReadFile(filepath);
+        return ioutilReadAll(stdin, "/dev/stdin");
     }
-    if (!err.empty()) {
-        throw std::runtime_error(err);
-    }
-
-    return bytes;
+    return ioutilReadFile(filepath);
 }
 
 static void writeOutput(const std::string& output, const std::string& filepath)
@@ -142,24 +133,26 @@ static void writeOutput(const std::string& output, const std::string& filepath)
 
 static CommandConfig readCommandConfig(const std::string& filepath)
 {
-    CommandConfig config;
     if (filepath.empty()) {
-        return config;
+        return CommandConfig();
     }
-    auto [bytes, err] = ioutilReadFile(filepath);
-    if (!err.empty()) {
-        throw std::runtime_error(fmtSprintf("Failed to read command config file: %s", err.c_str()));
+    std::string bytes;
+    try {
+        bytes = ioutilReadFile(filepath);
+    } catch (const std::runtime_error& e) {
+        throw std::runtime_error(fmtSprintf("Failed to read command config file: %s", e.what()));
     }
 
+    std::string err;
     json11::Json json = json11::Json::parse(bytes, err);
-    if (err.empty()) {
-        std::tie(config, err) = CommandConfigFromJson(json);
-    }
     if (!err.empty()) {
-        throw std::runtime_error(fmtSprintf("Failed to load command config file: %s", err.c_str()));
+        throw std::runtime_error(fmtSprintf("Failed to load command config file: %s", err));
     }
-
-    return config;
+    try {
+        return CommandConfigFromJson(json);
+    } catch (const std::runtime_error& e) {
+        throw std::runtime_error(fmtSprintf("Failed to load command config file: %s", e.what()));
+    }
 }
 
 }  // namespace poryscript

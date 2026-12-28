@@ -21,7 +21,7 @@ TARGET := poryscript$(EXE)
 # available with MinGW). Both also work without "check", to build the tool that
 # way. See STYLE.md for why each flag is here.
 CXX      ?= g++
-CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter -Werror=format
+CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter
 
 # Each configuration has its own build directory, so their objects never mix.
 # pokeemerald's Makefile has an OBJ_DIR too, so "override" keeps one given on its

@@ -69,8 +69,7 @@ TEST_CASE("TestConvertAutoToConcatenated")
 		       of the blank line above.")";
     std::string indent = "       ";
 
-    auto [got, err] = ConvertString(input, StyleConcatenated, indent);
-    REQUIRE(err == "");
+    std::string got = ConvertString(input, StyleConcatenated, indent);
 
     std::string expected = "\"Hello, I'm the first line,\\n\"\n" +
                            indent + "\"and I'm the second line,\\l\"\n" +
@@ -89,8 +88,7 @@ TEST_CASE("TestConvertAutoToSingleLine")
 
 		       This is a new paragraph.")";
 
-    auto [got, err] = ConvertString(input, StyleSingleLine, "");
-    REQUIRE(err == "");
+    std::string got = ConvertString(input, StyleSingleLine, "");
 
     std::string expected = R"("Hello, I'm the first line,\nand I'm the second line,\land this is the third.\pThis is a new paragraph.")";
 
@@ -105,8 +103,7 @@ TEST_CASE("TestConvertConcatenatedToAuto")
 		      "This is a new paragraph.")";
     std::string indent = "        ";
 
-    auto [got, err] = ConvertString(input, StyleAuto, indent);
-    REQUIRE(err == "");
+    std::string got = ConvertString(input, StyleAuto, indent);
 
     std::string expected = "\"Hello, I'm the first line.\n" +
                            indent + "and I'm the second line,\n" +
@@ -123,8 +120,7 @@ TEST_CASE("TestConvertConcatenatedToSingleLine")
               "Line 2.\l"
 			  "Line 3.")";
 
-    auto [got, err] = ConvertString(input, StyleSingleLine, "");
-    REQUIRE(err == "");
+    std::string got = ConvertString(input, StyleSingleLine, "");
 
     std::string expected = R"("Hello, line 1.\nLine 2.\lLine 3.")";
 
@@ -136,8 +132,7 @@ TEST_CASE("TestConvertSingleLineToConcatenated")
     std::string input = R"("Hello, line 1.\nLine 2.\lLine 3.\pNew paragraph.")";
     std::string indent = "       ";
 
-    auto [got, err] = ConvertString(input, StyleConcatenated, indent);
-    REQUIRE(err == "");
+    std::string got = ConvertString(input, StyleConcatenated, indent);
 
     std::string expected = "\"Hello, line 1.\\n\"\n" +
                            indent + "\"Line 2.\\l\"\n" +
@@ -152,8 +147,7 @@ TEST_CASE("TestConvertSingleLineToAuto")
     std::string input = R"("Hello, line 1.\nLine 2.\lLine 3.\pNew paragraph.")";
     std::string indent = "    ";
 
-    auto [got, err] = ConvertString(input, StyleAuto, indent);
-    REQUIRE(err == "");
+    std::string got = ConvertString(input, StyleAuto, indent);
 
     std::string expected = "\"Hello, line 1.\n" +
                            indent + "Line 2.\n" +
@@ -177,8 +171,7 @@ TEST_CASE("TestConvertSameStyleIsNoOp")
     };
 
     for (const test& tt : inputs) {
-        auto [got, err] = ConvertString(tt.source, tt.style, "");
-        REQUIRE(err == "");
+        std::string got = ConvertString(tt.source, tt.style, "");
         CHECK(got == tt.source);
     }
 }
@@ -190,8 +183,7 @@ TEST_CASE("TestConvertNoBreakCodes")
 
     for (StringStyle style : {StyleAuto, StyleConcatenated, StyleSingleLine}) {
         CAPTURE(style);
-        auto [got, err] = ConvertString(input, style, "    ");
-        REQUIRE(err == "");
+        std::string got = ConvertString(input, style, "    ");
         CHECK(got == input);
     }
 }
@@ -201,8 +193,7 @@ TEST_CASE("TestConvertPreservesNonBreakEscapes")
     // Escape sequences that are NOT break codes should be preserved.
     std::string input = R"("Hello {PLAYER}.\nYou found \\100 coins!")";
 
-    auto [got, err] = ConvertString(input, StyleConcatenated, "");
-    REQUIRE(err == "");
+    std::string got = ConvertString(input, StyleConcatenated, "");
 
     std::string expected = R"("Hello {PLAYER}.\n"
 "You found \\100 coins!")";
@@ -215,8 +206,7 @@ TEST_CASE("TestConvertBreakCodeMidText")
     // Break code in the middle of text content.
     std::string input = R"("Hello\nWorld")";
 
-    auto [got, err] = ConvertString(input, StyleConcatenated, "");
-    REQUIRE(err == "");
+    std::string got = ConvertString(input, StyleConcatenated, "");
 
     std::string expected = R"("Hello\n"
 "World")";
@@ -228,8 +218,7 @@ TEST_CASE("TestConvertMultipleConsecutivePageBreaks")
 {
     std::string input = R"("Line 1.\pLine 2.\pLine 3.")";
 
-    auto [got, err] = ConvertString(input, StyleAuto, "    ");
-    REQUIRE(err == "");
+    std::string got = ConvertString(input, StyleAuto, "    ");
 
     // Each \p should produce a blank line in auto string.
     std::string expected = R"("Line 1.
@@ -246,40 +235,35 @@ TEST_CASE("TestConvertUnicodeStrings")
     // Single-line with unicode characters including CJK, emoji, and accented chars.
     SUBCASE("single to concatenated preserves unicode") {
         std::string input = R"("こんにちは世界\n第二行テスト\ltroisième ligne")";
-        auto [got, err] = ConvertString(input, StyleConcatenated, "");
-        REQUIRE(err == "");
+        std::string got = ConvertString(input, StyleConcatenated, "");
         std::string expected = "\"こんにちは世界\\n\"\n\"第二行テスト\\l\"\n\"troisième ligne\"";
         CHECK(got == expected);
     }
 
     SUBCASE("concatenated to single-line preserves unicode") {
         std::string input = "\"café\\n\"\n\"naïve\"";
-        auto [got, err] = ConvertString(input, StyleSingleLine, "");
-        REQUIRE(err == "");
+        std::string got = ConvertString(input, StyleSingleLine, "");
         std::string expected = R"("café\nnaïve")";
         CHECK(got == expected);
     }
 
     SUBCASE("single to auto preserves unicode") {
         std::string input = R"("你好\p再见")";
-        auto [got, err] = ConvertString(input, StyleAuto, "    ");
-        REQUIRE(err == "");
+        std::string got = ConvertString(input, StyleAuto, "    ");
         std::string expected = "\"你好\n    \n    再见\"";
         CHECK(got == expected);
     }
 
     SUBCASE("auto to single-line preserves unicode") {
         std::string input = "\"première ligne\n    deuxième ligne\"";
-        auto [got, err] = ConvertString(input, StyleSingleLine, "");
-        REQUIRE(err == "");
+        std::string got = ConvertString(input, StyleSingleLine, "");
         std::string expected = R"("première ligne\ndeuxième ligne")";
         CHECK(got == expected);
     }
 
     SUBCASE("unicode with game placeholders") {
         std::string input = R"("{COLOR RED}アイテム「ポーション」\nを手に入れた！")";
-        auto [got, err] = ConvertString(input, StyleConcatenated, "");
-        REQUIRE(err == "");
+        std::string got = ConvertString(input, StyleConcatenated, "");
         std::string expected = "\"{COLOR RED}アイテム「ポーション」\\n\"\n\"を手に入れた！\"";
         CHECK(got == expected);
     }
@@ -704,9 +688,11 @@ TEST_CASE("ConvertStringEdgeCases")
     for (const test& tt : tests) {
         CAPTURE(tt.name);
         CAPTURE(tt.style);
-        auto [got, err] = ConvertString(tt.source, tt.style, "");
-        CHECK(got == tt.expected);
-        CHECK(err == tt.expectedErr);
+        if (!tt.expectedErr.empty()) {
+            CHECK_THROWS_WITH_AS(ConvertString(tt.source, tt.style, ""), tt.expectedErr.c_str(), std::runtime_error);
+            continue;
+        }
+        CHECK(ConvertString(tt.source, tt.style, "") == tt.expected);
     }
 }
 

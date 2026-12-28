@@ -4,11 +4,11 @@
 #include <cctype>
 #include <cerrno>
 #include <cmath>
-#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <limits>
 #include <memory>
 #include <regex>
@@ -38,18 +38,51 @@ static int lowerASCII(int c);
 static const std::string errRange = "value out of range";
 static const std::string errSyntax = "invalid syntax";
 
-std::string fmtSprintf(const char* format, ...)
+fmtArg::fmtArg(const std::string& s)
+    : text(s.c_str())
 {
-    va_list args;
-    va_start(args, format);
-    va_list argsCopy;
-    va_copy(argsCopy, args);
-    int length = std::vsnprintf(nullptr, 0, format, argsCopy);
-    va_end(argsCopy);
-    std::string result(length, '\0');
-    std::vsnprintf(result.data(), result.size() + 1, format, args);
-    va_end(args);
-    return result;
+}
+
+fmtArg::fmtArg(const char* s)
+    : text(s == nullptr ? "" : s)
+{
+}
+
+std::string fmtFormat(const char* format, std::initializer_list<fmtArg> args)
+{
+    std::string sb;
+    const fmtArg* arg = args.begin();
+    const char* rest = format;
+    while (const char* verb = std::strchr(rest, '%')) {
+        sb.append(rest, verb - rest);
+        rest = verb + 2;
+        bool hasArg = arg != args.end();
+        bool isInteger = hasArg && arg->text == nullptr && !arg->isChar;
+        if (verb[1] == '%') {
+            sb += '%';
+            continue;
+        } else if (verb[1] == 's' && hasArg && !isInteger) {
+            if (arg->isChar) {
+                sb += char(arg->number);
+            } else {
+                sb += arg->text;
+            }
+        } else if (verb[1] == 'd' && isInteger) {
+            sb += std::to_string(arg->number);
+        } else if (std::strncmp(verb, "%02x", 4) == 0 && isInteger) {
+            sb += "0123456789abcdef"[(arg->number >> 4) & 0xF];
+            sb += "0123456789abcdef"[arg->number & 0xF];
+            rest = verb + 4;
+        } else {
+            throw std::logic_error("fmtSprintf: argument " + std::to_string(arg - args.begin() + 1) + " doesn't match the format \"" + format + "\"");
+        }
+        arg++;
+    }
+    if (arg != args.end()) {
+        throw std::logic_error(std::string("fmtSprintf: too many arguments for the format \"") + format + "\"");
+    }
+    sb += rest;
+    return sb;
 }
 
 std::string stringSlice(const std::string& s, int low, int high)
@@ -74,9 +107,7 @@ std::vector<std::string> stringsSplitN(const std::string& s, const std::string& 
     int start = 0;
     while (n < 0 || int(result.size()) < n - 1) {
         if (sep.empty()) {
-            char32_t ch = 0;
-            int size = 0;
-            std::tie(ch, size) = utf8DecodeRuneInString(s, start);
+            auto [ch, size] = utf8DecodeRuneInString(s, start);
             if (start + size == int(s.size())) {
                 break;
             }
@@ -128,8 +159,7 @@ std::string stringsReplaceAll(const std::string& s, const std::string& old, cons
     if (old.empty()) {
         sb += replacement;
         while (start < int(s.size())) {
-            int size = 0;
-            std::tie(std::ignore, size) = utf8DecodeRuneInString(s, start);
+            auto [ch, size] = utf8DecodeRuneInString(s, start);
             sb += s.substr(start, size);
             sb += replacement;
             start += size;
@@ -154,54 +184,52 @@ bool stringsHasSuffix(const std::string& s, const std::string& suffix)
 
 bool stringsContainsAny(const std::string& s, const std::string& chars)
 {
-    char32_t ch = 0;
-    int size = 0;
-    for (int i = 0; i < int(s.size()); i += size) {
-        std::tie(ch, size) = utf8DecodeRuneInString(s, i);
+    int i = 0;
+    while (i < int(s.size())) {
+        auto [ch, size] = utf8DecodeRuneInString(s, i);
         if (containsRune(chars, ch)) {
             return true;
         }
+        i += size;
     }
     return false;
 }
 
 static bool containsRune(const std::string& s, char32_t r)
 {
-    char32_t ch = 0;
-    int size = 0;
-    for (int i = 0; i < int(s.size()); i += size) {
-        std::tie(ch, size) = utf8DecodeRuneInString(s, i);
+    int i = 0;
+    while (i < int(s.size())) {
+        auto [ch, size] = utf8DecodeRuneInString(s, i);
         if (ch == r) {
             return true;
         }
+        i += size;
     }
     return false;
 }
 
 std::string stringsTrimLeft(const std::string& s, const std::string& cutset)
 {
-    char32_t ch = 0;
-    int size = 0;
     int start = 0;
-    for (; start < int(s.size()); start += size) {
-        std::tie(ch, size) = utf8DecodeRuneInString(s, start);
+    while (start < int(s.size())) {
+        auto [ch, size] = utf8DecodeRuneInString(s, start);
         if (!containsRune(cutset, ch)) {
             break;
         }
+        start += size;
     }
     return s.substr(start);
 }
 
 std::string stringsTrimRight(const std::string& s, const std::string& cutset)
 {
-    char32_t ch = 0;
-    int size = 0;
     int end = int(s.size());
-    for (; end > 0; end -= size) {
-        std::tie(ch, size) = decodeLastRune(s, end);
+    while (end > 0) {
+        auto [ch, size] = decodeLastRune(s, end);
         if (!containsRune(cutset, ch)) {
             break;
         }
+        end -= size;
     }
     return s.substr(0, end);
 }
@@ -261,9 +289,7 @@ std::tuple<char32_t, int> utf8DecodeRuneInString(const std::string& s, int offse
 static std::tuple<char32_t, int> decodeLastRune(const std::string& s, int end)
 {
     for (int start = std::max(end - 4, 0); start < end; start++) {
-        char32_t ch = 0;
-        int size = 0;
-        std::tie(ch, size) = utf8DecodeRuneInString(s, start);
+        auto [ch, size] = utf8DecodeRuneInString(s, start);
         if (start + size == end) {
             return {ch, size};
         }
@@ -274,10 +300,11 @@ static std::tuple<char32_t, int> decodeLastRune(const std::string& s, int end)
 int utf8RuneCountInString(const std::string& s)
 {
     int n = 0;
-    int size = 0;
-    for (int i = 0; i < int(s.size()); i += size) {
-        std::tie(std::ignore, size) = utf8DecodeRuneInString(s, i);
+    int i = 0;
+    while (i < int(s.size())) {
+        auto [ch, size] = utf8DecodeRuneInString(s, i);
         n++;
+        i += size;
     }
     return n;
 }
@@ -315,9 +342,7 @@ std::tuple<int64_t, std::string> strconvParseInt(const std::string& s)
 {
     bool neg = !s.empty() && s[0] == '-';
     bool hasSign = neg || (!s.empty() && s[0] == '+');
-    uint64_t un = 0;
-    std::string err;
-    std::tie(un, err) = parseUint(hasSign ? s.substr(1) : s);
+    auto [un, err] = parseUint(hasSign ? s.substr(1) : s);
     if (err == errSyntax) {
         return {0, parseIntError(s, errSyntax)};
     }
@@ -461,10 +486,11 @@ static std::string parseIntError(const std::string& s, const std::string& err)
 static std::string quote(const std::string& s)
 {
     std::string sb = "\"";
-    char32_t ch = 0;
-    int size = 0;
-    for (int i = 0; i < int(s.size()); i += size) {
-        std::tie(ch, size) = utf8DecodeRuneInString(s, i);
+    int next = 0;
+    while (next < int(s.size())) {
+        int i = next;
+        auto [ch, size] = utf8DecodeRuneInString(s, i);
+        next += size;
         if (ch == utf8RuneError && size == 1) {
             sb += fmtSprintf("\\x%02x", int(static_cast<unsigned char>(s[i])));
             continue;
@@ -520,7 +546,7 @@ std::string osPathError(const std::string& op, const std::string& path)
     return op + " " + path + ": " + err;
 }
 
-std::tuple<std::string, std::string> ioutilReadAll(std::FILE* f, const std::string& name)
+std::string ioutilReadAll(std::FILE* f, const std::string& name)
 {
     std::string sb;
     char buf[4096];
@@ -532,20 +558,18 @@ std::tuple<std::string, std::string> ioutilReadAll(std::FILE* f, const std::stri
         sb.append(buf, n);
     }
     if (std::ferror(f) != 0) {
-        return {sb, osPathError("read", name)};
+        throw std::runtime_error(osPathError("read", name));
     }
-    return {sb, ""};
+    return sb;
 }
 
-std::tuple<std::string, std::string> ioutilReadFile(const std::string& filename)
+std::string ioutilReadFile(const std::string& filename)
 {
-    std::FILE* f = std::fopen(filename.c_str(), "rb");
+    std::unique_ptr<std::FILE, int (*)(std::FILE*)> f(std::fopen(filename.c_str(), "rb"), std::fclose);
     if (f == nullptr) {
-        return {"", osPathError("open", filename)};
+        throw std::runtime_error(osPathError("open", filename));
     }
-    auto [bytes, err] = ioutilReadAll(f, filename);
-    std::fclose(f);
-    return {bytes, err};
+    return ioutilReadAll(f.get(), filename);
 }
 
 flagFlagSet::flagFlagSet(const std::string& name)
@@ -730,8 +754,7 @@ std::vector<std::vector<int>> regexpFindAllStringSubmatchIndex(const std::regex&
                 // after a previous match, so ignore it.
                 accept = false;
             }
-            int width = 0;
-            std::tie(std::ignore, width) = utf8DecodeRuneInString(s, pos);
+            auto [ch, width] = utf8DecodeRuneInString(s, pos);
             if (width > 0) {
                 pos += width;
             } else {
@@ -888,7 +911,7 @@ void jsonCheckType(const json11::Json& json, json11::Json::Type type, const std:
         typeName = "an object";
         break;
     }
-    err = fmtSprintf("invalid JSON value for '%s': expected %s", name.c_str(), typeName.c_str());
+    err = fmtSprintf("invalid JSON value for '%s': expected %s", name, typeName);
 }
 
 int jsonInt(const json11::Json& json, const std::string& name, std::string& err)
@@ -897,7 +920,7 @@ int jsonInt(const json11::Json& json, const std::string& name, std::string& err)
     double number = json.number_value();
     if (number < std::numeric_limits<int>::min() || std::numeric_limits<int>::max() < number || number != std::floor(number)) {
         if (err.empty()) {
-            err = fmtSprintf("invalid JSON value for '%s': expected an integer", name.c_str());
+            err = fmtSprintf("invalid JSON value for '%s': expected an integer", name);
         }
         return 0;
     }

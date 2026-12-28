@@ -38,7 +38,8 @@ StringStyle DetectStringStyle(const std::string& sourceText);
 // ConvertString converts a Poryscript string from its current style to targetStyle.
 // sourceText is the raw source text including quotes (e.g., `"line1\n" "line2"`).
 // indent is the whitespace prefix for continuation lines in the output.
-std::tuple<std::string, std::string> ConvertString(const std::string& sourceText, StringStyle targetStyle, const std::string& indent);
+// Throws a std::runtime_error if sourceText has no quoted string to convert.
+std::string ConvertString(const std::string& sourceText, StringStyle targetStyle, const std::string& indent);
 
 // IsFormatStringToken reports whether the string token at index i in the
 // token slice is inside a format() call.

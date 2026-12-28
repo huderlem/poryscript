@@ -5,7 +5,6 @@
 #include <regex>
 #include <stdexcept>
 #include <string>
-#include <tuple>
 #include <vector>
 
 #include "doctest.h"
@@ -26,9 +25,26 @@ TEST_CASE("fmtSprintf")
     CHECK(fmtSprintf("%d %d", std::numeric_limits<int>::min(), std::numeric_limits<int>::max()) == "-2147483648 2147483647");
     CHECK(fmtSprintf("100%%") == "100%");
     CHECK(fmtSprintf("'%s'", "giveitém") == "'giveitém'");
+    CHECK(fmtSprintf("%s%d%s", 'a', int64_t(-5), std::string("é")) == "a-5é");
+    CHECK(fmtSprintf("%d", std::numeric_limits<int64_t>::min()) == "-9223372036854775808");
+    CHECK(fmtSprintf("\\x%02x\\x%02x", 0x07, 0xfe) == "\\x07\\xfe");
+    CHECK(fmtSprintf("<%s>", std::string("a\0b", 3)) == "<a>");
+    CHECK(fmtSprintf("<%s>", static_cast<const char*>(nullptr)) == "<>");
 
     std::string text(5000, 'a');
-    CHECK(fmtSprintf("<%s|%d|%s>", text.c_str(), 7, text.c_str()) == "<" + text + "|7|" + text + ">");
+    CHECK(fmtSprintf("<%s|%d|%s>", text, 7, text) == "<" + text + "|7|" + text + ">");
+
+    CHECK_THROWS_WITH_AS(fmtSprintf("%s %s", "a"), "fmtSprintf: argument 2 doesn't match the format \"%s %s\"", std::logic_error);
+    CHECK_THROWS_WITH_AS(fmtSprintf("%s", "a", 1), "fmtSprintf: too many arguments for the format \"%s\"", std::logic_error);
+    CHECK_THROWS_AS(fmtSprintf("100%%", 1), std::logic_error);
+    CHECK_THROWS_AS(fmtSprintf("%s", 1), std::logic_error);
+    CHECK_THROWS_AS(fmtSprintf("%d", "a"), std::logic_error);
+    CHECK_THROWS_AS(fmtSprintf("%d", 'a'), std::logic_error);
+    CHECK_THROWS_AS(fmtSprintf("%02x", "a"), std::logic_error);
+    CHECK_THROWS_AS(fmtSprintf("%v", 1), std::logic_error);
+    CHECK_THROWS_AS(fmtSprintf("%2d", 1), std::logic_error);
+    CHECK_THROWS_AS(fmtSprintf("100%", 1), std::logic_error);
+    CHECK_THROWS_AS(fmtSprintf("100%"), std::logic_error);
 }
 
 TEST_CASE("stringSlice")
@@ -606,18 +622,12 @@ TEST_CASE("osPathError")
 // On Windows, Go's own error text is different.
 TEST_CASE("ioutilReadFile and ioutilReadAll")
 {
-    auto [bytes, err] = ioutilReadFile("tests/main.cpp");
-    CHECK(bytes == "#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN\n#include \"doctest.h\"\n");
-    CHECK(err == "");
-    std::tie(bytes, err) = ioutilReadFile("tests/missing.txt");
-    CHECK(bytes == "");
-    CHECK(err == "open tests/missing.txt: no such file or directory");
-    std::tie(bytes, err) = ioutilReadFile("tests");
-    CHECK(bytes == "");
+    CHECK(ioutilReadFile("tests/main.cpp") == "#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN\n#include \"doctest.h\"\n");
+    CHECK_THROWS_WITH_AS(ioutilReadFile("tests/missing.txt"), "open tests/missing.txt: no such file or directory", std::runtime_error);
 #ifndef _WIN32
-    CHECK(err == "read tests: is a directory");
+    CHECK_THROWS_WITH_AS(ioutilReadFile("tests"), "read tests: is a directory", std::runtime_error);
 #else
-    CHECK(err != "");
+    CHECK_THROWS_AS(ioutilReadFile("tests"), std::runtime_error);
 #endif
 }
 

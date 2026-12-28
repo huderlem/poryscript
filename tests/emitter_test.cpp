@@ -6,7 +6,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <tuple>
 #include <vector>
 
 #include "doctest.h"
@@ -91,7 +90,7 @@ static void runEmitFixture(const std::string& dir)
     std::map<std::string, bool> files;
     for (const std::filesystem::directory_entry& entry : entries) {
         std::string name = entry.path().filename().string();
-        REQUIRE_MESSAGE(fixtureFiles.count(name) > 0, fmtSprintf("unexpected file %s in case directory", name.c_str()));
+        REQUIRE_MESSAGE(fixtureFiles.count(name) > 0, fmtSprintf("unexpected file %s in case directory", name));
         files[name] = true;
     }
     REQUIRE_MESSAGE(files["input.pory"], "case has no input.pory");
@@ -101,9 +100,8 @@ static void runEmitFixture(const std::string& dir)
     if (files["command_config.json"]) {
         std::string err;
         json11::Json json = json11::Json::parse(readFixture(dir, "command_config.json"), err);
-        REQUIRE_MESSAGE(err.empty(), fmtSprintf("command_config.json: %s", err.c_str()));
-        std::tie(commandConfig, err) = CommandConfigFromJson(json);
-        REQUIRE_MESSAGE(err.empty(), fmtSprintf("command_config.json: %s", err.c_str()));
+        REQUIRE_MESSAGE(err.empty(), fmtSprintf("command_config.json: %s", err));
+        commandConfig = CommandConfigFromJson(json);
     }
     fixtureOptions opts;
     if (files["options.txt"]) {
@@ -185,12 +183,12 @@ static void compareOutput(const std::string& name, const std::string& expected, 
     std::vector<std::string> resultLines = stringsSplit(result, "\n");
     for (int i = 0; i < int(expectedLines.size()) && i < int(resultLines.size()); i++) {
         if (expectedLines[i] != resultLines[i]) {
-            CHECK_MESSAGE(resultLines[i] == expectedLines[i], fmtSprintf("%s differs at line %d", name.c_str(), i + 1));
+            CHECK_MESSAGE(resultLines[i] == expectedLines[i], fmtSprintf("%s differs at line %d", name, i + 1));
             return;
         }
     }
     // One is a prefix of the other, so only the line count differs.
-    FAIL_CHECK(fmtSprintf("%s differs in length: expected %d lines, got %d", name.c_str(), int(expectedLines.size()), int(resultLines.size())));
+    FAIL_CHECK(fmtSprintf("%s differs in length: expected %d lines, got %d", name, int(expectedLines.size()), int(resultLines.size())));
 }
 
 // The fixtures can't hold a program that fails to emit. The expected values come
@@ -238,7 +236,7 @@ script S {
                 FAIL_CHECK("expected a ParseError, but no error occurred");
             } catch (const ParseError& e) {
                 CHECK(e.Message == tt.expectedMessage);
-                CHECK(std::string(e.what()) == fmtSprintf("line %d: %s", tt.expectedLine, tt.expectedMessage.c_str()));
+                CHECK(std::string(e.what()) == fmtSprintf("line %d: %s", tt.expectedLine, tt.expectedMessage));
                 CHECK(e.LineNumberStart == tt.expectedLine);
                 CHECK(e.LineNumberEnd == tt.expectedLine);
                 CHECK(e.CharStart == tt.expectedCharStart);
@@ -1305,7 +1303,7 @@ script S {
                 FAIL_CHECK("expected a ParseError, but no error occurred");
             } catch (const ParseError& e) {
                 CHECK(e.Message == tt.expectedMessage);
-                CHECK(std::string(e.what()) == fmtSprintf("line %d: %s", tt.expectedLineStart, tt.expectedMessage.c_str()));
+                CHECK(std::string(e.what()) == fmtSprintf("line %d: %s", tt.expectedLineStart, tt.expectedMessage));
                 CHECK(e.LineNumberStart == tt.expectedLineStart);
                 CHECK(e.LineNumberEnd == tt.expectedLineEnd);
                 CHECK(e.CharStart == tt.expectedCharStart);

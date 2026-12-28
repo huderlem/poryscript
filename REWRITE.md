@@ -1316,15 +1316,15 @@ The port followed "port, don't redesign", so the C++ still reads like Go. The ow
 | W1 | Unicode tables (`src/unicode_tables.cpp`), only there so five lexer checks match Go's `unicode.IsLetter`, `IsDigit`, `IsSpace` | 700 lines | ASCII digits and whitespace; any non-ASCII character is an identifier letter, except a few invisible ones | done, with W7 |
 | W2 | `goutil` carries code only pls uses (JSON decoding, URL unescape, line scanning), with its tests | about 27 functions | Move it to pls. Reverses the unit 5.1 decision | done; see below |
 | W3 | A clone of Go's `flag` package, with flags as `shared_ptr` | part of `goutil.cpp` | A short argument loop in `main.cpp`. Usage and error text would no longer match Go's | won't do (owner, 2026-12-27): the flag parser stays the same |
-| W4 | Two error styles: Go's `(value, err)` as `std::tuple<T, std::string>`, next to exceptions for parse errors | 122 tuple mentions, 133 throws | One style | open |
-| W5 | `fmtSprintf` with `.c_str()` on every argument | 160 call sites | Concatenation or a small typed formatter | open |
-| W6 | AST type switches through `dynamic_cast`; `shared_ptr` where Go shared pointers | 22 casts, 53 `shared_ptr` mentions | `std::variant` or virtual methods, single ownership. The largest redesign | open, probably leave |
+| W4 | Two error styles: Go's `(value, err)` as `std::tuple<T, std::string>`, next to exceptions for parse errors | 122 tuple mentions, 133 throws | One style | done; see below |
+| W5 | `fmtSprintf` with `.c_str()` on every argument | 160 call sites | Concatenation or a small typed formatter | done; see below |
+| W6 | AST type switches through `dynamic_cast`; `shared_ptr` where Go shared pointers | 22 casts, 53 `shared_ptr` mentions | `std::variant` or virtual methods, single ownership. The largest redesign | won't do (owner, 2026-12-28): not worth doing |
 | W7 | The lexer decodes UTF-8 into `char32_t`; `readString` returns a 6-element tuple | `lexer.cpp` | Work on bytes; return a struct | done, with W1; see below |
 | W8 | Go-emulating wrappers around `std::regex`, and Go-identical OS and number error text | part of `goutil.cpp` | `std::regex` directly, plain messages. Error text changes | open |
-| W9 | Go naming and layout: capitalised exports, all-public structs, `this->` in the lexer, `int` sizes with casts | everywhere | C++ conventions. Pure churn | open, probably leave |
+| W9 | Go naming and layout: capitalised exports, all-public structs, `this->` in the lexer, `int` sizes with casts | everywhere | C++ conventions. Pure churn | won't do (owner, 2026-12-28): not worth doing |
 
 Suggested order: W1 with W7, then W2, then W4 and W5. A full file-by-file read has not been done and may add to the list.
-The measured speed gap to Go (see "After the rewrite") has not been profiled; W5 is a likely contributor.
+The measured speed gap to Go (see "After the rewrite") has not been profiled.
 
 **W1 with W7** (2026-12-27). The lexer reads bytes, and its constructor checks once that the input is valid UTF-8. That check stays because passing
 the bytes on would put a Latin-1 script's bad bytes in the output without an error, and a script saved as UTF-16 would end at its first NUL byte
@@ -1356,6 +1356,26 @@ takes only about 4% less time for a 17 KB script (2.14 to 2.05 ms) and 13% less 
 `jsonNullable`, the `jsonUnmarshal...` functions and `jsonStructDecoder`. goutil keeps only what poryscript's `src/` uses; pls uses some of that too
 (`fmtSprintf`, `jsonField`). No helper was left without a user. pls's sources with `plsutil` need the poryscript commit of W2 or a later one in the
 submodule, because an older goutil defines the same functions.
+
+**W4 with W5** (2026-12-27). A function that fails now throws and returns only its value: `ioutilReadAll`, `ioutilReadFile`, `LoadFontConfig`,
+`FontConfigFromJson`, `FormatText`, `CommandConfigFromJson` and `ConvertString`, with the texts they returned before. `STYLE.md` ("Errors") has the rules,
+and lists what still returns an error: `strconvParseInt`, the flag parser and the JSON checks. Two traps, both tested by `InvalidFontConfig`:
+
+- `format()` goes on with the valid part of an invalid font config, so `LoadFontConfig` fills in a `FontConfig&` before it throws.
+- An invalid `textReplacements` regex is an error even where every other font config problem is ignored. A `catch` around `LoadFontConfig` would have
+  swallowed it, so `Parser::loadFonts` calls `compileReplacements` itself, after the `try`.
+
+Other results are unpacked with structured bindings, or are small structs. The emitter's `remainingChunks` is a reference, no longer copied into and out of
+every call, and `splitBooleanExpressionChunks` lost its `firstID`, which was always the id of the chunk it returns.
+
+`fmtSprintf` is a template that takes strings, chars and integers as they are. A call whose arguments don't match its format throws a `std::logic_error`;
+before, the compiler rejected it, through `-Werror=format`, which is gone from both Makefiles because no printf-style
+function is left. `tests/fmtsprintf_test.cpp` checks the number of arguments of every call instead, in pls too.
+pls needs its matching commit, because `ConvertString` and `CommandConfigFromJson` changed.
+
+Old and new gave the same output, errors and exit codes in 46,737 runs over the real-project corpus, 20,000 generated scripts and 1,625 runs with invalid
+input, configs and flags. One `fmtSprintf` call takes about 52 ns instead of 87, and compiling two scripts of 1.2 and 1.4 MB takes about 14% and 11% less time
+(51 to 44 ms, 201 to 179 ms). For small files the gain is about 4%, close to the noise.
 
 ## Not yet verified
 
@@ -1487,3 +1507,6 @@ From unit 7.1. Each has a recommendation; nothing here has been decided.
 | 2026-12-27 | W1: any non-ASCII character is an identifier letter, except a short fixed list of invisible ones (the non-ASCII spaces, U+200B to U+200D, U+2060, U+FEFF), which stay ILLEGAL tokens as in Go, and so compile errors except in command arguments, because in a name nobody would see them. Decided by the owner. |
 | 2026-12-27 | W2: Go standard-library helpers that only pls uses go in pls's own `src/plsutil`, with their tests. This replaces the 2026-12-26 decision to keep them in poryscript's `src/goutil`. |
 | 2026-12-27 | W3: won't do. The flag parser, a clone of Go's `flag` package in goutil, stays the same in both tools. Decided by the owner. |
+| 2026-12-27 | W4: exceptions are the one error style in poryscript, except where every caller handles the error on the spot (`strconvParseInt`, the flag parser, the JSON checks). pls's own functions keep returning their error. |
+| 2026-12-27 | W5: `fmtSprintf` stays, as a small type-safe template, so that messages keep their format strings. A mismatch throws, and a test counts the arguments of every call. |
+| 2026-12-28 | W6 (AST casts and `shared_ptr`) and W9 (Go naming and layout) are left alone; they aren't worth doing. W8 is next. |

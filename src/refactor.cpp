@@ -1,5 +1,6 @@
 #include "refactor.h"
 
+#include <stdexcept>
 #include <string>
 #include <tuple>
 #include <vector>
@@ -10,9 +11,9 @@
 namespace poryscript {
 
 static std::string breakCode(breakType b);
-static std::tuple<std::vector<segment>, std::string> parseToSegments(const std::string& sourceText, StringStyle style);
-static std::tuple<std::vector<segment>, std::string> parseAutoString(const std::string& sourceText);
-static std::tuple<std::vector<segment>, std::string> parseManualString(const std::string& sourceText);
+static std::vector<segment> parseToSegments(const std::string& sourceText, StringStyle style);
+static std::vector<segment> parseAutoString(const std::string& sourceText);
+static std::vector<segment> parseManualString(const std::string& sourceText);
 static std::string emitFromSegments(const std::vector<segment>& segments, StringStyle style, const std::string& indent);
 static std::string emitAutoString(const std::vector<segment>& segments, const std::string& indent);
 static std::string emitConcatenatedString(const std::vector<segment>& segments, const std::string& indent);
@@ -52,19 +53,14 @@ StringStyle DetectStringStyle(const std::string& sourceText)
     return StyleSingleLine;
 }
 
-std::tuple<std::string, std::string> ConvertString(const std::string& sourceText, StringStyle targetStyle, const std::string& indent)
+std::string ConvertString(const std::string& sourceText, StringStyle targetStyle, const std::string& indent)
 {
     StringStyle currentStyle = DetectStringStyle(sourceText);
     if (currentStyle == targetStyle) {
-        return {sourceText, ""};
+        return sourceText;
     }
 
-    auto [segments, err] = parseToSegments(sourceText, currentStyle);
-    if (!err.empty()) {
-        return {"", err};
-    }
-
-    return {emitFromSegments(segments, targetStyle, indent), ""};
+    return emitFromSegments(parseToSegments(sourceText, currentStyle), targetStyle, indent);
 }
 
 std::vector<std::string> extractQuotedSegments(const std::string& sourceText)
@@ -93,7 +89,7 @@ std::vector<std::string> extractQuotedSegments(const std::string& sourceText)
 }
 
 // parseToSegments converts source text into the intermediate segment representation.
-static std::tuple<std::vector<segment>, std::string> parseToSegments(const std::string& sourceText, StringStyle style)
+static std::vector<segment> parseToSegments(const std::string& sourceText, StringStyle style)
 {
     switch (style) {
     case StyleAuto:
@@ -102,17 +98,18 @@ static std::tuple<std::vector<segment>, std::string> parseToSegments(const std::
     case StyleSingleLine:
         return parseManualString(sourceText);
     default:
-        return {std::vector<segment>(), fmtSprintf("unknown string style: %d", style)};
+        // Unreachable: DetectStringStyle only returns the styles above.
+        throw std::runtime_error(fmtSprintf("unknown string style: %d", int(style)));
     }
 }
 
 // parseAutoString parses a multi-line auto-formatted string into segments.
 // It applies the same break-code derivation rules as the lexer.
-static std::tuple<std::vector<segment>, std::string> parseAutoString(const std::string& sourceText)
+static std::vector<segment> parseAutoString(const std::string& sourceText)
 {
     std::vector<std::string> raw = extractQuotedSegments(sourceText);
     if (raw.empty()) {
-        return {std::vector<segment>(), "no quoted string found in source text"};
+        throw std::runtime_error("no quoted string found in source text");
     }
 
     // Split the single segment's content by actual newlines.
@@ -200,22 +197,22 @@ static std::tuple<std::vector<segment>, std::string> parseAutoString(const std::
         segments = {segment()};
     }
 
-    return {segments, ""};
+    return segments;
 }
 
 // parseManualString parses concatenated or single-line strings into segments
 // by splitting on \n, \l, \p escape codes.
-static std::tuple<std::vector<segment>, std::string> parseManualString(const std::string& sourceText)
+static std::vector<segment> parseManualString(const std::string& sourceText)
 {
     std::vector<std::string> raw = extractQuotedSegments(sourceText);
     if (raw.empty()) {
-        return {std::vector<segment>(), "no quoted string found in source text"};
+        throw std::runtime_error("no quoted string found in source text");
     }
 
     // Join all quoted segments into one text body.
     std::string fullText = stringsJoin(raw, "");
 
-    return {splitOnBreakCodes(fullText), ""};
+    return splitOnBreakCodes(fullText);
 }
 
 std::vector<segment> splitOnBreakCodes(const std::string& text)

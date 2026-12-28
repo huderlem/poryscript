@@ -1,0 +1,3 @@
+{
+    "textReplacements": [{"pattern": "[x", "replacement": "y", "regex": true}]
+}
