@@ -19,13 +19,10 @@ TARGET := poryscript$(EXE)
 # "make check" builds and runs the unit tests. Add STRICT=1 to turn warnings into
 # errors, and SANITIZE=1 to catch memory errors and undefined behavior (not
 # available with MinGW). Both also work without "check", to build the tool that
-# way. See STYLE.md for why each flag is here.
+# way.
 CXX      ?= g++
 CXXFLAGS := -std=c++17 -O2 -Wall -Wextra -Wno-unused-parameter
 
-# Each configuration has its own build directory, so their objects never mix.
-# pokeemerald's Makefile has an OBJ_DIR too, so "override" keeps one given on its
-# command line from replacing ours.
 override OBJ_DIR := build/release
 ifeq ($(STRICT),1)
     override OBJ_DIR := build/strict

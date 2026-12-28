@@ -88,14 +88,7 @@ Convert a `.pory` script to a compiled `.inc` script, which can be directly incl
 
 ## Basic Installation
 To automatically convert your Poryscript scripts when compiling a decomp project, perform these two steps:
-1. Create a new `tools/poryscript/` directory, and add the `poryscript` command-line executable tool to it. Download the zip file for the system you build the decomp project on from the [Releases](https://github.com/huderlem/poryscript/releases). Also copy `command_config.json` and `font_config.json`, which are in the same zip file, to the same location.
-
-| Zip File | Use It For |
-| -------- | ---------- |
-| `poryscript-linux.zip` | WSL, and any 64-bit (x86-64) Linux distribution |
-| `poryscript-mac.zip` | macOS 11 or later, on both Apple silicon and Intel |
-| `poryscript-windows.zip` | 64-bit Windows 10 or later, if you *don't* use WSL |
-
+1. Create a new `tools/poryscript/` directory, and add the `poryscript` command-line executable tool to it. If you are using WSL, download the `poryscript-linux.zip` binary. Also copy `command_config.json` and `font_config.json` to the same location.
 ```
 # For example, on Windows, place the files here.
 pokeemerald/tools/poryscript/poryscript.exe
@@ -131,7 +124,7 @@ generated: $(AUTO_GEN_TARGETS)
 ```
 
 ## Install as a Git Submodule
-Users may wish to install Poryscript as a dependency of their project if they work with other collaborators or wish to use Github's Continuous Integration. To accomplish this, we can integrate the tool as a [Git submodule](https://git-scm.com/book/en/v2/Git-Tools-Submodules). This has an additional benefit of automatically rebuilding Poryscript from source when bumping to a new version. Building it only takes `make` and a C++17 compiler, such as `g++` or `clang++`. The decomp projects' own tools are built with a C++ compiler, too, so there is usually nothing else to install.
+Users may wish to install Poryscript as a dependency of their project if they work with other collaborators or wish to use Github's Continuous Integration. To accomplish this, we can integrate the tool as a [Git submodule](https://git-scm.com/book/en/v2/Git-Tools-Submodules). This has an additional benefit of automatically rebuilding Poryscript from source when bumping to a new version. Building it only requires `make` and a C++17 compiler, such as `g++` or `clang++`. The decomp projects' own tools are built with a C++ compiler, too, so there is nothing else to install.
 
 1. Initialize the Git submodule. If you use a fork of Poryscript to implement custom features, replace the `https://github.com/huderlem/poryscript` URL with the appropriate URL for your fork.
 
@@ -295,7 +288,7 @@ As you can see, using `if` statements greatly simplifies writing scripts because
 Note the special keyword `elif`.  This is just the way Poryscript specifies an "else if". Many `elif` statements can be chained together.
 
 ### Boolean Expressions
-Compound boolean expressions are also supported. This means you can use the AND (`&&`) and OR (`||`) logical operators to combine expressions. `&&` binds tighter than `||`, as in C, and parentheses override this. For example:
+Compound boolean expressions are also supported. This means you can use the AND (`&&`) and OR (`||`) logical operators to combine expressions. For example:
 ```
     # Basic AND of two conditions.
     if (!defeated(TRAINER_MISTY) && var(VAR_TIME) != DAY) {
@@ -339,7 +332,7 @@ The `while` statement can also be written as an infinite loop by omitting the bo
     } while (var(VAR_RESULT) == 0)
 ```
 
-`break` can be used to break out of a loop, like many programming languages. Similary, `continue` returns to the start of the loop. In a `do...while` loop, `continue` goes to the loop's condition check.
+`break` can be used to break out of a loop, like many programming languages. Similary, `continue` returns to the start of the loop (or bottom, for a `do...while`).
 
 ### Conditional Operators
 The condition operators have strict rules about what conditions they accept. The operand on the left side of the condition must be a `flag()`, `var()`, `defeated()`, or [AutoVar](#autovar-commands) check. They each have a different set of valid comparison operators, described below.
@@ -640,7 +633,6 @@ Note that JSON requires double-escaping backslashes. A literal `\e` pattern is w
 
 #### Regular Expression Patterns
 Regex patterns use the [ECMAScript syntax](https://en.cppreference.com/w/cpp/regex/ecmascript) of C++'s `std::regex`, which is similar to JavaScript's. A few things to look out for:
-- An invalid pattern is an error.
 - Inline flags like `(?i)` and named groups like `(?P<name>...)` are not supported.
 - Literal `{`, `}`, `[`, and `]` must be escaped with a backslash, such as `\{` and `\}`, which are `"\\{"` and `"\\}"` in JSON.
 - `\A`, `\z`, `\pL`, and `\Q...\E` are not supported either. Depending on your system, using them may **not** be reported as an error, and the pattern just won't match what you expect.
@@ -1071,7 +1063,7 @@ cd your/path/to/poryscript
 make
 ```
 
-This will create a `poryscript` executable binary (`poryscript.exe` on Windows) in the same directory. Then you can simply install it into your project by running `./install.sh ../yourprojectname` instead of manually copying the files over, similarly to how agbcc is installed into projects.
+This will create a `poryscript` executable binary (`poryscript.exe` on Windows) in the same directory. Then you can simply install it into your project by running `./install.sh ../yourprojectname` instead of manually copying the files over, similar to how agbcc is installed into projects.
 
 ## Running the tests
 

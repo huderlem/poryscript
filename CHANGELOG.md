@@ -6,51 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
-- Poryscript is now written in C++ instead of Go. The language and the command-line options are the same as before, and so is the output, except for the bug fixes below.
+- Poryscript is now written in C++ instead of Go. The language and the command-line options are the same as before, and so is the output, except for a handful of edge-case bug fixes with the parser and emitter.
     - Building Poryscript from source, or using it as a Git submodule, no longer requires Go. It only takes `make` and a C++17 compiler, such as `g++` or `clang++`.
-- The macOS release now runs on both Apple silicon and Intel. It requires macOS 11 or later.
-- The Windows release now requires Windows 10 or later. File names and `-s` values with non-ASCII characters require Windows 10 version 1903 or later.
-- Regular expressions in the `textReplacements` of `font_config.json` now use the ECMAScript syntax of C++'s `std::regex` instead of Go's syntax. The default configuration works as before, but check your own patterns if they have `"regex": true`.
-    - Inline flags like `(?i)` and named groups like `(?P<name>...)` are not supported, and literal `{`, `}`, `[`, and `]` must be escaped, such as `\{` and `\}`.
-    - `\A`, `\z`, `\pL`, and `\Q...\E` are not supported, but may not be reported as an error.
-    - Patterns match bytes instead of characters. So, `.` and `[éè]` only match a part of a character like `é`.
-    - A pattern that can match empty text can now match in more places, so its replacement may be inserted more often, or replace more text. For example, replacing ` *$` with `{PAUSE_UNTIL_PRESS}` now inserts it twice if the text ends with a space. Use a pattern that can't match empty text instead, such as `([^ ]) *$` with `$1{PAUSE_UNTIL_PRESS}`.
-- An invalid regular expression in `textReplacements` is now an error. Previously, there was at most a warning, and the affected texts could be corrupted.
-- Invalid UTF-8 in a script now results in a regular error message instead of a crash.
-- Non-ASCII characters that aren't letters, such as `♀` and emoji, are now allowed in names. Previously, each one was a separate token, so an argument like `A♀B` was written to the output as `A ♀ B`.
-    - In the body of a `script`, `movement`, or `mart`, such a character used to be an error. Now, `lock♀` is written to the output as it is.
-    - A name with such a character attached is a different name: with `const A = 5`, `A♀` is no longer replaced with `5 ♀`.
-    - Such a character directly before a string is now the string's type, like `ascii` in `ascii"Hi"`. Previously, it was ignored in `msgbox(♀"Hi")`.
-    - Invisible characters are still never part of a name: non-ASCII spaces, such as the no-break space, zero-width characters, and the byte-order mark.
-- Only ASCII digits are now numbers, and only ASCII whitespace is now trimmed from the end of a `raw` block.
-- In the `replacement` of a `textReplacements` entry with `"regex": true`, `$1` can now be directly followed by a non-ASCII letter, as in `$1é`. Previously, both were dropped.
-- A negative `var_name_arg_position` in `command_config.json` now results in an error instead of a crash.
-- The details in the error messages for invalid JSON config files are worded differently. On Windows, so are the ones for files that can't be opened.
-- On Windows, non-ASCII characters in messages are garbled in a console that doesn't use the UTF-8 code page.
-- Scripts with an extreme amount of nesting, such as more than a thousand `if` statements inside each other, can now crash Poryscript.
-
-### Removed
-- Remove the Go packages. Go programs that import them can keep using version 3.6.1.
-
-### Fixed
-- Fix bug where positions at the very end of a file that ends with a newline reported a UTF-8 character position of `1` instead of `0` (affects positions reported to the language server).
-- Fix bug where the list of valid fontIDs in the "unknown fontID" error message was printed in random order.
-- Fix bug where the end position of a raw string (`` `...` ``) included the character after the closing backtick (affects positions reported to the language server).
-- Fix bug where the end position of a number starting with `0`, such as `0x1F`, was one character short when the number was at the very end of a file (affects positions reported to the language server).
-- Fix bug where `||` was given higher precedence than `&&` in conditions like `a && b && c || d` and `a && (b) || c` (changes the output of existing scripts that use such conditions).
-- Fix bug where the body of a `switch` statement's `default` case was dropped when only empty cases came after it (changes the output of existing scripts).
-- Fix bug where empty cases at the end of a `switch` statement ran the `default` case instead of doing nothing (changes the output of existing scripts).
-- Fix bug where control flow and labels were emitted twice when the `default` case of a `switch` statement shared the body of a later case (changes the output of existing scripts, but not what they do).
-- Fix bug where labels after a `break` statement, or after a `continue` statement inside a `poryswitch`, were missing from the output (changes the output of existing scripts that have such labels).
-- Fix bug where `continue` in a `do...while` loop jumped to the start of the loop's body without checking the condition (changes the output of existing scripts that do this).
-- Fix bug where line markers were wrong or missing for AutoVar commands used in conditions and `switch` statements (changes the line markers in the output of existing scripts).
-- Fix bug where the string type, such as `ascii`, was lost when a `poryswitch` inside a `text` statement used the `_` case (changes the output of existing scripts that do this).
-- Fix bug where cases with curly braces couldn't be used in a `poryswitch` inside `moves()`.
-- Fix bug where any token was accepted in place of an operator or the closing `)` of a condition or `switch` value (such scripts used to compile and are now an error that names the unexpected token).
-- Fix bug where `format()` didn't report a duplicate `fontId` or `maxLineLength` when the first one was its second unnamed parameter (such scripts used to compile and are now an error).
-- Fix bug where some duplicate labels weren't reported: a label that is defined twice in the same script, or that clashes with one of that script's auto-generated movement labels, such as `MyScript_Movement_0` (such scripts used to compile and are now an error; most of them already failed in the assembler, but a label after a `break` statement used to be dropped and can now be a duplicate).
-- Fix bug where the error for an unknown default font in `format()` was reported at line 0.
-- Fix typos in error messages: "mulplier" is now "multiplier" in the errors for repeated movement commands, "separate by" is now "separated by" in the error for an invalid `-s` option, and the quotes around the unexpected token now match in the "missing '(' after var operator" error.
 
 ## [3.6.1] - 2026-05-31
 ### Fixed
