@@ -1,17 +1,4 @@
-# Test fixtures are compared byte for byte, so git must never convert their
-# line endings, in either direction.
-tests/fixtures/** -text
-
-# Shell scripts must keep LF line endings, even in a Windows checkout, or bash
-# fails on the \r at the end of each line.
-*.sh text eol=lf
-
-# The Makefile breaks under WSL with CRLF line endings, and a raw string literal
-# in a C++ test keeps any \r that the checkout adds.
-Makefile text eol=lf
-*.cpp text eol=lf
-*.h text eol=lf
-
-# Vendored files must stay byte-identical to upstream; vendor/README.md records
-# their checksums.
-vendor/** -text
+# Every text file has LF line endings in every checkout, also on Windows, where
+# git would otherwise check them out with CRLF. The Makefile, the shell scripts
+# and the tests, which compare fixture files byte for byte, depend on it.
+* text=auto eol=lf

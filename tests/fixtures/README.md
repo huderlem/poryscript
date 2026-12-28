@@ -51,8 +51,8 @@ five `emit_poryswitch_statements_*` cases came from one table-driven test.
 
 ### Editing fixtures
 
-- `.gitattributes` marks everything here `-text`, so git never changes the
-  bytes in either direction. Existing files are UTF-8 with LF line endings.
+- `.gitattributes` gives every text file LF line endings in every checkout, so
+  a fixture can't contain CRLF; test that with `\r\n` in a C++ test. Files are UTF-8.
 - Editors that add a final newline or strip trailing whitespace change what a
   case tests.
 - The runner cannot notice a deleted expected file, as long as the other one
@@ -132,8 +132,8 @@ newline, at column 0 in both columns (case 010).
 
 ### Editing fixtures
 
-- `.gitattributes` marks everything here `-text`, so git never changes the
-  bytes in either direction. Existing files are UTF-8 with LF line endings,
+- `.gitattributes` gives every text file LF line endings in every checkout, so
+  a fixture can't contain CRLF; test that with `\r\n` in a C++ test. Files are UTF-8,
   and some `input.pory` files have no final newline.
 - Editors that add a final newline or strip trailing whitespace change what a
   case tests.
