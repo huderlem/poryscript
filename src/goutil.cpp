@@ -725,54 +725,7 @@ std::string flagFlagSet::Parse(const std::vector<std::string>& arguments)
     return "";
 }
 
-std::vector<std::vector<int>> regexpFindAllStringSubmatchIndex(const std::regex& re, const std::string& s)
-{
-    std::vector<std::vector<int>> result;
-    int end = int(s.size());
-    int pos = 0;
-    int prevMatchEnd = -1;
-    while (pos <= end) {
-        std::regex_constants::match_flag_type flags = std::regex_constants::match_default;
-        if (pos > 0) {
-            flags = std::regex_constants::match_prev_avail;
-        }
-        std::smatch match;
-        if (!std::regex_search(s.begin() + pos, s.end(), match, re, flags)) {
-            break;
-        }
-        std::vector<int> matches;
-        for (const std::ssub_match& group : match) {
-            matches.push_back(group.matched ? int(group.first - s.begin()) : -1);
-            matches.push_back(group.matched ? int(group.second - s.begin()) : -1);
-        }
-
-        bool accept = true;
-        if (matches[1] == pos) {
-            // We've found an empty match.
-            if (matches[0] == prevMatchEnd) {
-                // We don't allow an empty match right
-                // after a previous match, so ignore it.
-                accept = false;
-            }
-            auto [ch, width] = utf8DecodeRuneInString(s, pos);
-            if (width > 0) {
-                pos += width;
-            } else {
-                pos = end + 1;
-            }
-        } else {
-            pos = matches[1];
-        }
-        prevMatchEnd = matches[1];
-
-        if (accept) {
-            result.push_back(matches);
-        }
-    }
-    return result;
-}
-
-std::string regexpExpandString(const std::string& tmpl, const std::string& src, const std::vector<int>& match)
+std::string regexpExpandString(const std::string& tmpl, const std::smatch& match)
 {
     std::string sb;
     int start = 0;
@@ -796,8 +749,9 @@ std::string regexpExpandString(const std::string& tmpl, const std::string& src, 
             continue;
         }
         start = rest;
-        if (num >= 0 && 2 * num + 1 < int(match.size()) && match[2 * num] >= 0) {
-            sb += src.substr(match[2 * num], match[2 * num + 1] - match[2 * num]);
+        if (num >= 0) {
+            // This is empty for a group that doesn't exist or isn't part of the match.
+            sb += match.str(num);
         }
     }
     sb += tmpl.substr(start);

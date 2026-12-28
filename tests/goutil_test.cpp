@@ -783,44 +783,11 @@ TEST_CASE("flagFlagSet Usage")
     CHECK(flag.Usage() == want);
 }
 
-// libc++ also matches ^ at the end of the previous match, and misses $ and \b in
-// an empty string at the end of the text, so no row here depends on those.
-TEST_CASE("regexpFindAllStringSubmatchIndex")
-{
-    struct test {
-        std::string pattern;
-        std::string s;
-        std::vector<std::vector<int>> want;
-    };
-    std::vector<test> tests = {
-        {"a", "", {}},
-        {"a", "b", {}},
-        {"a*", "", {{0, 0}}},
-        {"a*", "baaac", {{0, 0}, {1, 4}, {5, 5}}},
-        {"x*", "aé♂", {{0, 0}, {1, 1}, {3, 3}, {6, 6}}},
-        {"x*", "a\xff" "b", {{0, 0}, {1, 1}, {2, 2}, {3, 3}}},
-        {"(?:é)?", "aéé", {{0, 0}, {1, 3}, {3, 5}}},
-        {R"(\b)", "a é bc.", {{0, 0}, {1, 1}, {5, 5}, {7, 7}}},
-        {"^a", "aba", {{0, 1}}},
-        {"a|ab", "abab", {{0, 1}, {2, 3}}},
-        {"(a)?b", "abb", {{0, 2, 0, 1}, {2, 3, -1, -1}}},
-        {"(a+)(b*)", "aabab", {{0, 3, 0, 2, 2, 3}, {3, 5, 3, 4, 4, 5}}},
-        {"(a)|(é)", "éa", {{0, 2, -1, -1, 0, 2}, {2, 3, 2, 3, -1, -1}}},
-        {R"(\\h(\d+))", R"(x\h30y\h5\h)", {{1, 5, 3, 5}, {6, 9, 8, 9}}},
-        {R"(\{[^}]*\})", "{A é}{}{B", {{0, 6}, {6, 8}}},
-    };
-    for (const test& tt : tests) {
-        CAPTURE(tt.pattern);
-        CAPTURE(tt.s);
-        CHECK(regexpFindAllStringSubmatchIndex(std::regex(tt.pattern), tt.s) == tt.want);
-    }
-}
-
 TEST_CASE("regexpExpandString")
 {
-    // The match of (a+)(x)?(é)
     std::string src = "_aaé_";
-    std::vector<int> match = {1, 5, 1, 3, -1, -1, 3, 5};
+    std::smatch match;
+    REQUIRE(std::regex_search(src, match, std::regex("(a+)(x)?(é)")));
     struct test {
         std::string tmpl;
         std::string want;
@@ -864,17 +831,16 @@ TEST_CASE("regexpExpandString")
     };
     for (const test& tt : tests) {
         CAPTURE(tt.tmpl);
-        CHECK(regexpExpandString(tt.tmpl, src, match) == tt.want);
+        CHECK(regexpExpandString(tt.tmpl, match) == tt.want);
     }
 
-    // The match of (a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(é)
     src = "abcdefghijké";
-    match = {0, 13, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 13};
-    CHECK(regexpExpandString("$9", src, match) == "i");
-    CHECK(regexpExpandString("$10", src, match) == "j");
-    CHECK(regexpExpandString("${12}", src, match) == "é");
-    CHECK(regexpExpandString("$13", src, match) == "");
-    CHECK(regexpExpandString("$09", src, match) == "");
+    REQUIRE(std::regex_search(src, match, std::regex("(a)(b)(c)(d)(e)(f)(g)(h)(i)(j)(k)(é)")));
+    CHECK(regexpExpandString("$9", match) == "i");
+    CHECK(regexpExpandString("$10", match) == "j");
+    CHECK(regexpExpandString("${12}", match) == "é");
+    CHECK(regexpExpandString("$13", match) == "");
+    CHECK(regexpExpandString("$09", match) == "");
 }
 
 TEST_CASE("jsonField")

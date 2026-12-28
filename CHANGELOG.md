@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     - Inline flags like `(?i)` and named groups like `(?P<name>...)` are not supported, and literal `{`, `}`, `[`, and `]` must be escaped, such as `\{` and `\}`.
     - `\A`, `\z`, `\pL`, and `\Q...\E` are not supported, but may not be reported as an error.
     - Patterns match bytes instead of characters. So, `.` and `[éè]` only match a part of a character like `é`.
+    - A pattern that can match empty text can now match in more places, so its replacement may be inserted more often, or replace more text. For example, replacing ` *$` with `{PAUSE_UNTIL_PRESS}` now inserts it twice if the text ends with a space. Use a pattern that can't match empty text instead, such as `([^ ]) *$` with `$1{PAUSE_UNTIL_PRESS}`.
 - An invalid regular expression in `textReplacements` is now an error. Previously, there was at most a warning, and the affected texts could be corrupted.
 - Invalid UTF-8 in a script now results in a regular error message instead of a crash.
 - Non-ASCII characters that aren't letters, such as `♀` and emoji, are now allowed in names. Previously, each one was a separate token, so an argument like `A♀B` was written to the output as `A ♀ B`.

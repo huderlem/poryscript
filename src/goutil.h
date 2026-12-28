@@ -149,18 +149,10 @@ struct flagFlagSet {
     std::string Parse(const std::vector<std::string>& arguments);
 };
 
-// The regexp functions match Go's, given what std::regex matches: re is an
-// ECMAScript pattern that is matched byte by byte, where Go's is RE2 syntax
-// matched character by character. As in Go, ^ and \b take the text before the
-// current search position into account.
-
-// Matches Go's re.FindAllStringSubmatchIndex(s, -1).
-std::vector<std::vector<int>> regexpFindAllStringSubmatchIndex(const std::regex& re, const std::string& s);
-
 // Matches Go's string(re.ExpandString(nil, tmpl, src, match)), for an re
 // without named groups, which ECMAScript doesn't have. Unlike in Go, the name
 // after a '$' ends at a non-ASCII character: "$1é" is group 1 and an "é".
-std::string regexpExpandString(const std::string& tmpl, const std::string& src, const std::vector<int>& match);
+std::string regexpExpandString(const std::string& tmpl, const std::smatch& match);
 
 // Finds the value that Go's json.Unmarshal stores in the struct field tagged
 // name: an exact match for the key, or else an ASCII case-insensitive one. A

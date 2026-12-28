@@ -305,6 +305,7 @@ TEST_CASE("TestApplyTextReplacementsWithOffsets")
         {"\\e", "é"},
         {"é", "{E}"},
         {R"(\\h(\d+))", "{PAUSE_$1}", true},
+        {"~", ""},
     };
     fc.compileReplacements();
 
@@ -320,6 +321,8 @@ TEST_CASE("TestApplyTextReplacementsWithOffsets")
         // intermediate result.
         {R"(a\eb)", "a{E}b", {0, 1, 1, 1, 3, 4}},
         {R"(\h5x)", "{PAUSE_5}x", {0, 0, 0, 0, 0, 0, 0, 0, 0, 3, 4}},
+        // Nothing comes before the removed text.
+        {"~a", "a", {1, 2}},
     };
 
     for (int i = 0; i < int(tests.size()); i++) {
@@ -490,6 +493,52 @@ TEST_CASE("ApplyTextReplacementsMultiByteOffsets")
     auto [result, offsets] = fc.ApplyTextReplacementsWithOffsets("éa1x♂é");
     CHECK(result == "-a-é-1-♂-");
     CHECK(offsets == std::vector<int>{2, 2, 3, 3, 3, 3, 3, 5, 5, 6, 7, 10, 10});
+}
+
+// With "<$0>", each match shows as <match>. libc++ misses $ and \b in an empty string
+// at the end of the text, so no row here depends on those.
+TEST_CASE("ApplyTextReplacementsRegex")
+{
+    struct test {
+        std::string pattern;
+        std::string replacement;
+        std::string input;
+        std::string expected;
+        std::vector<int> expectedOffsets;
+    };
+    std::vector<test> tests = {
+        {"a", "<$0>", "", "", {0}},
+        {"a", "<$0>", "b", "b", {0, 1}},
+        {"a", "", "ab", "b", {1, 2}},
+        {"a|ab", "<$0>", "abab", "<a>b<a>b", {0, 0, 0, 1, 2, 2, 2, 3, 4}},
+        // The text before the search position counts for ^ and \b.
+        {"^a", "<$0>", "aab", "<a>ab", {0, 0, 0, 1, 2, 3}},
+        {R"(\ba)", "<$0>", "aaé a", "<a>aé <a>", {0, 0, 0, 1, 2, 3, 4, 5, 5, 5, 6}},
+        {R"(\Ba)", "<$0>", "aaa", "a<a><a>", {0, 1, 1, 1, 2, 2, 2, 3}},
+        // Groups, some of them not part of the match.
+        {"(a)?b", "[$1]", "abb", "[a][]", {0, 0, 0, 2, 2, 3}},
+        {"(a)|(é)", "$2${1}x$$", "éa", "éx$ax$", {0, 0, 0, 0, 2, 2, 2, 3}},
+        {"(a+)(b*)", "$2$1", "aabab", "baaba", {0, 0, 0, 3, 3, 5}},
+        // Empty matches, which can come directly after another match but are never
+        // inside a character.
+        {"a*", "-", "", "-", {0, 0}},
+        {"a*", "-", "baaac", "-b--c-", {0, 0, 1, 4, 4, 5, 5}},
+        {"a*", "-", "baaa", "-b--", {0, 0, 1, 4, 4}},
+        {"x*", "-", "aé♂", "-a-é-♂-", {0, 0, 1, 1, 2, 3, 3, 4, 5, 6, 6}},
+        {"(?:é)?", "-", "aéé", "-a---", {0, 0, 1, 3, 5, 5}},
+        {R"(\b)", "|", "a é bc.", "|a| é |bc|.", {0, 0, 1, 1, 2, 3, 4, 5, 5, 6, 7, 7, 8}},
+        {R"(\B)", "-", "é♂a", "-é-♂a", {0, 0, 1, 2, 2, 3, 4, 5, 6}},
+    };
+    for (const test& tt : tests) {
+        CAPTURE(tt.pattern);
+        CAPTURE(tt.input);
+        FontConfig fc;
+        fc.TextReplacements = {{tt.pattern, tt.replacement, true}};
+        fc.compileReplacements();
+        auto [result, offsets] = fc.ApplyTextReplacementsWithOffsets(tt.input);
+        CHECK(result == tt.expected);
+        CHECK(offsets == tt.expectedOffsets);
+    }
 }
 
 static FontConfig newTestFontConfig()

@@ -117,30 +117,34 @@ std::tuple<std::string, std::vector<int>> FontConfig::ApplyTextReplacementsWithO
         offsets[i] = i;
     }
     for (const compiledTextReplacement& cr : compiled) {
-        std::vector<std::vector<int>> matches;
-        if (cr.regex.has_value()) {
-            matches = regexpFindAllStringSubmatchIndex(*cr.regex, text);
-        } else {
-            matches = findAllLiteral(text, cr.literal);
-        }
-        if (matches.empty()) {
-            continue;
-        }
         std::string sb;
         std::vector<int> newOffsets;
         int prev = 0;
-        for (const std::vector<int>& m : matches) {
-            sb += text.substr(prev, m[0] - prev);
-            newOffsets.insert(newOffsets.end(), offsets.begin() + prev, offsets.begin() + m[0]);
-            std::string replacement = cr.replacement;
-            if (cr.regex.has_value()) {
-                replacement = regexpExpandString(cr.replacement, text, m);
-            }
+        auto replace = [&](int start, int end, const std::string& replacement) {
+            sb += text.substr(prev, start - prev);
+            newOffsets.insert(newOffsets.end(), offsets.begin() + prev, offsets.begin() + start);
             sb += replacement;
-            for (int i = 0; i < int(replacement.size()); i++) {
-                newOffsets.push_back(offsets[m[0]]);
+            newOffsets.insert(newOffsets.end(), replacement.size(), offsets[start]);
+            prev = end;
+        };
+        if (cr.regex.has_value()) {
+            for (std::sregex_iterator it(text.begin(), text.end(), *cr.regex), last; it != last; ++it) {
+                int start = int(it->position());
+                int length = int(it->length());
+                // Don't insert the replacement in the middle of a UTF-8 character.
+                if (length == 0 && (text[start] & 0xC0) == 0x80) {
+                    continue;
+                }
+                replace(start, start + length, regexpExpandString(cr.replacement, *it));
             }
-            prev = m[1];
+        } else {
+            for (const std::vector<int>& m : findAllLiteral(text, cr.literal)) {
+                replace(m[0], m[1], cr.replacement);
+            }
+        }
+        if (prev == 0 && sb.empty()) {
+            // Nothing was replaced.
+            continue;
         }
         sb += text.substr(prev);
         newOffsets.insert(newOffsets.end(), offsets.begin() + prev, offsets.end());

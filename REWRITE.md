@@ -463,8 +463,7 @@ as a whole, and a line of a script can have 65,535 bytes.
   `^\s*(\w+)\s*{`, which has to become `\{`. `(?i)`, `(?m)`, `(?P<name>...)` and `[[:word:]]` are
   rejected too. libstdc++ accepts `\A`, `\z`, `\pL` and `\Q...\E` but reads them as
   letters, so they match nothing useful. The 1.1.0 release notes
-  must say this. `\s` also matches `\v`, and `.` doesn't match a lone `\r`. With libc++, `^` matches
-  again after each match, so a line of repeated `def_special` gives more than one token.
+  must say this. `\s` also matches `\v`, and `.` doesn't match a lone `\r`.
   The other differences in "Regexes in `textReplacements`" below apply too, among them
   catastrophic backtracking, which hangs the server: `^((?:\w+\s?)+);$` takes 0.4 s
   on one line of 24 letters and 6.4 s on 28, four times as long for every two more. libc++
@@ -1040,16 +1039,17 @@ All with the released extension 3.2.0.
   `regexp` in `STYLE.md`. Tested with libstdc++ 11 and libc++ 14; Apple's
   version is untested. Users can hit these differences:
   - Patterns match bytes, so `.` or a class such as `[é]` can split a UTF-8
-    character, `é+` repeats only its last byte (write `(?:é)+`), and `\B` can
-    match between its bytes, so a replacement there produces invalid UTF-8.
+    character, and `é+` repeats only its last byte (write `(?:é)+`). An empty
+    match between its bytes, such as one of `\B`, is skipped.
+  - A pattern that can match empty text matches in more places than in Go. See W8
+    in "Warts".
   - `(?i)`, `(?m)`, named groups and an unescaped literal `{` are errors. The
     error text comes from the platform's standard library.
   - libstdc++ rejects `[a-é]`; libc++ accepts it bytewise. libstdc++ accepts
     `\A`, `\z`, `\pL` and `\Q...\E`, but reads the escapes as plain letters (`\A`
     matches an `A`); libc++ rejects them. libc++ also rejects a literal `}` or
     `]`, `[]a]` and `\_`.
-  - libc++ matches `^` again at the end of each match, and misses an empty match
-    of `$` or `\b` at the end of the text.
+  - libc++ misses an empty match of `$` or `\b` at the end of the text.
   - Any repetition (`a+`, `.*`, `(?:a|b)*`) over a run of tens of thousands of
     matching characters (thousands with a 1 MB stack) overflows the stack in
     libstdc++'s recursive matcher.
@@ -1320,7 +1320,7 @@ The port followed "port, don't redesign", so the C++ still reads like Go. The ow
 | W5 | `fmtSprintf` with `.c_str()` on every argument | 160 call sites | Concatenation or a small typed formatter | done; see below |
 | W6 | AST type switches through `dynamic_cast`; `shared_ptr` where Go shared pointers | 22 casts, 53 `shared_ptr` mentions | `std::variant` or virtual methods, single ownership. The largest redesign | won't do (owner, 2026-12-28): not worth doing |
 | W7 | The lexer decodes UTF-8 into `char32_t`; `readString` returns a 6-element tuple | `lexer.cpp` | Work on bytes; return a struct | done, with W1; see below |
-| W8 | Go-emulating wrappers around `std::regex`, and Go-identical OS and number error text | part of `goutil.cpp` | `std::regex` directly, plain messages. Error text changes | open |
+| W8 | Go-emulating wrappers around `std::regex`, and Go-identical OS and number error text | part of `goutil.cpp` | `std::regex` directly, plain messages. Error text changes | first part done; see below. The `$1` templates and the Go-style error text: won't do (owner, 2026-12-28) |
 | W9 | Go naming and layout: capitalised exports, all-public structs, `this->` in the lexer, `int` sizes with casts | everywhere | C++ conventions. Pure churn | won't do (owner, 2026-12-28): not worth doing |
 
 Suggested order: W1 with W7, then W2, then W4 and W5. A full file-by-file read has not been done and may add to the list.
@@ -1376,6 +1376,30 @@ pls needs its matching commit, because `ConvertString` and `CommandConfigFromJso
 Old and new gave the same output, errors and exit codes in 46,737 runs over the real-project corpus, 20,000 generated scripts and 1,625 runs with invalid
 input, configs and flags. One `fmtSprintf` call takes about 52 ns instead of 87, and compiling two scripts of 1.2 and 1.4 MB takes about 14% and 11% less time
 (51 to 44 ms, 201 to 179 ms). For small files the gain is about 4%, close to the noise.
+
+**W8, first part** (2026-12-28). `regexpFindAllStringSubmatchIndex`, a copy of Go's loop, is gone. `ApplyTextReplacementsWithOffsets`, and
+`ParseMiscTokens` in pls, loop over `std::sregex_iterator` instead. The rest stays: `${1}` in a replacement must keep working, so `regexpExpandString`
+keeps Go's rules (it now takes the `std::smatch`), the flag parser needs `strconvParseInt`, and `osPathError` is already tiny.
+
+With libstdc++, a pattern that never matches empty text gives the same results as before. One that can match empty text differs, here with `-` as the replacement:
+
+- An empty match directly after another match counts. `a*` on `aa` gave `-`, and now gives `--`. `\s*$` on `ab` and two spaces gave `ab-`, and now gives `ab--`.
+- After an empty match, the iterator looks for a non-empty one at the same place. `a*?` on `aa` gave `-a-a-`, and now gives `-----`; `^|a` on `ab`
+  gave `-ab`, and now gives `--b`. If the first match found is an empty one, this second look doesn't see the text before it, so with
+  libstdc++ `^b|(?=b)` on `ab` matches the `b`: it gave `a-b`, and now gives `a--`.
+  With libc++ it is the other way around: it gave `a--`, and now gives `a-b`.
+- An empty match inside a UTF-8 character is skipped. `(?=\xA9)` on `é` put the `-` between its two bytes. But the second look can now match a single byte, as `.`
+  always could: `.*?` on `é` gave `-é-`, and now gives `----`, and with `$0-` the output is invalid UTF-8.
+- In pls, `(\w*)` now also gives tokens with an empty name directly after a word. `(\w+)?` used to give the words of a
+  file whose lines all consist of words separated by single ASCII characters, such as `word` and `x y`. Now it also matches the empty text after each
+  word, where the group is not part of the match, so the file gives no tokens. Any other line, such as an empty one, already had that effect.
+
+With libc++ (macOS), `^` no longer matches again at the end of the previous match, also in patterns that never match empty text: `^a` on `aab` matched twice, and
+now matches once, as in Go and with libstdc++.
+
+On 1,000,000 generated pairs of a pattern and a text (libstdc++ 11), old and new differed only for patterns that can match empty text.
+In 46,737 runs over the real-project corpus the output, errors and exit codes were the same, and in 18,690 more with nine extra regex replacements in each
+font config. In the corpus, 32 of 58 font configs have a regex, always `\\h(\d+)`, and 1,297 of 9,345 scripts have text for it to match.
 
 ## Not yet verified
 
@@ -1510,3 +1534,4 @@ From unit 7.1. Each has a recommendation; nothing here has been decided.
 | 2026-12-27 | W4: exceptions are the one error style in poryscript, except where every caller handles the error on the spot (`strconvParseInt`, the flag parser, the JSON checks). pls's own functions keep returning their error. |
 | 2026-12-27 | W5: `fmtSprintf` stays, as a small type-safe template, so that messages keep their format strings. A mismatch throws, and a test counts the arguments of every call. |
 | 2026-12-28 | W6 (AST casts and `shared_ptr`) and W9 (Go naming and layout) are left alone; they aren't worth doing. W8 is next. |
+| 2026-12-28 | W8: only the loop that copied Go's `FindAllStringSubmatchIndex` is replaced, with `std::sregex_iterator`. The change for patterns that can match empty text is accepted, but a replacement is never inserted inside a UTF-8 character. The `$1` templates and the Go-style error text are left alone: the owner chose to do only this part. |
