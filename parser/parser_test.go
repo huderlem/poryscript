@@ -2234,6 +2234,32 @@ mapscripts MyMapScripts {
 			input: `
 mapscripts MyMapScripts {
 	SOME_TYPE [
+		VAR_TEMP, 1: Foo
+}
+script Next {
+	setvar(VAR_TEMP, 2)
+	switch (var(VAR_TEMP)) {
+	case 2:
+		end
+	}
+}`,
+			expectedError:    ParseError{LineNumberStart: 3, LineNumberEnd: 3, CharStart: 11, Utf8CharStart: 11, CharEnd: 12, Utf8CharEnd: 12, Message: "missing closing square bracket for map script table 'SOME_TYPE'"},
+			expectedErrorMsg: "line 3: missing closing square bracket for map script table 'SOME_TYPE'",
+		},
+		{
+			input: `
+mapscripts MyMapScripts {
+	SOME_TYPE: Foo
+script Next {
+	end
+}`,
+			expectedError:    ParseError{LineNumberStart: 2, LineNumberEnd: 2, CharStart: 24, Utf8CharStart: 24, CharEnd: 25, Utf8CharEnd: 25, Message: "missing closing curly brace for mapscripts 'MyMapScripts'"},
+			expectedErrorMsg: "line 2: missing closing curly brace for mapscripts 'MyMapScripts'",
+		},
+		{
+			input: `
+mapscripts MyMapScripts {
+	SOME_TYPE [
 		VAR_TEMP
 	]
 }`,

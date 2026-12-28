@@ -1184,9 +1184,13 @@ func (p *Parser) parseMapscriptsStatement() (*ast.MapScriptsStatement, *impData,
 	if err := p.expectPeek(token.LBRACE); err != nil {
 		return nil, nil, NewRangeParseError(mapscriptsToken, p.peekToken, fmt.Sprintf("missing opening curly brace for mapscripts '%s'", statement.Name.Value))
 	}
+	braceToken := p.curToken
 	p.nextToken()
 
 	for p.curToken.Type != token.RBRACE {
+		if p.curToken.Type == token.EOF || topLevelTokens[p.curToken.Type] {
+			return nil, nil, NewParseError(braceToken, fmt.Sprintf("missing closing curly brace for mapscripts '%s'", statement.Name.Value))
+		}
 		if p.curToken.Type != token.IDENT {
 			return nil, nil, NewParseError(p.curToken, fmt.Sprintf("expected map script type, but got '%s' instead", p.curToken.Literal))
 		}
@@ -1224,10 +1228,14 @@ func (p *Parser) parseMapscriptsStatement() (*ast.MapScriptsStatement, *impData,
 			})
 			p.nextToken()
 		} else if p.curToken.Type == token.LBRACKET {
+			bracketToken := p.curToken
 			tableEntries := []ast.TableMapScriptEntry{}
 			p.nextToken()
 			i := 0
 			for p.curToken.Type != token.RBRACKET {
+				if p.curToken.Type == token.RBRACE || p.curToken.Type == token.EOF || topLevelTokens[p.curToken.Type] {
+					return nil, nil, NewParseError(bracketToken, fmt.Sprintf("missing closing square bracket for map script table '%s'", mapScriptTypeToken.Literal))
+				}
 				var sb strings.Builder
 				startToken := p.curToken
 				for p.curToken.Type != token.COMMA {
