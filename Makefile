@@ -16,6 +16,18 @@ ifeq ($(OS),Windows_NT)
 endif
 TARGET := poryscript$(EXE)
 
+# A static executable starts in about half the time, and a build runs the tool
+# once for every script. macOS has no static C library, and the sanitizers don't
+# support static linking.
+STATIC :=
+ifneq ($(OS),Windows_NT)
+ifneq ($(shell uname -s),Darwin)
+ifneq ($(SANITIZE),1)
+    STATIC := -static
+endif
+endif
+endif
+
 # "make check" builds and runs the unit tests. Add STRICT=1 to turn warnings into
 # errors, and SANITIZE=1 to catch memory errors and undefined behavior (not
 # available with MinGW). Both also work without "check", to build the tool that
@@ -46,8 +58,14 @@ TEST_SOURCES := $(filter-out src/main.cpp,$(SOURCES)) $(wildcard tests/*.cpp)
 TEST_OBJECTS := $(TEST_SOURCES:%.cpp=$(OBJ_DIR)/%.o)
 TEST_RUNNER  := $(OBJ_DIR)/run_tests$(EXE)
 
+# Some systems (Fedora, for one) don't install the static libraries by default,
+# so a static link that fails is followed by a normal one.
 $(TARGET): $(OBJECTS) $(MANIFEST_OBJECT) build/config
+ifeq ($(STATIC),)
 	$(CXX) $(CXXFLAGS) -o $@ $(OBJECTS) $(MANIFEST_OBJECT) $(LDFLAGS)
+else
+	$(CXX) $(CXXFLAGS) -o $@ $(OBJECTS) $(LDFLAGS) $(STATIC) 2>/dev/null || $(CXX) $(CXXFLAGS) -o $@ $(OBJECTS) $(LDFLAGS)
+endif
 
 all: $(TARGET)
 
