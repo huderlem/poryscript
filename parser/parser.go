@@ -22,6 +22,12 @@ var topLevelTokens = map[token.Type]bool{
 	token.CONST:      true,
 }
 
+// startsTopLevelStatement reports whether the token can begin a new top-level
+// statement.
+func startsTopLevelStatement(t token.Type) bool {
+	return topLevelTokens[t] || t == token.LOCAL || t == token.GLOBAL
+}
+
 type impMovement struct {
 	command    *ast.CommandStatement
 	argPos     int
@@ -1184,9 +1190,13 @@ func (p *Parser) parseMapscriptsStatement() (*ast.MapScriptsStatement, *impData,
 	if err := p.expectPeek(token.LBRACE); err != nil {
 		return nil, nil, NewRangeParseError(mapscriptsToken, p.peekToken, fmt.Sprintf("missing opening curly brace for mapscripts '%s'", statement.Name.Value))
 	}
+	braceToken := p.curToken
 	p.nextToken()
 
 	for p.curToken.Type != token.RBRACE {
+		if p.curToken.Type == token.EOF || startsTopLevelStatement(p.curToken.Type) {
+			return nil, nil, NewParseError(braceToken, fmt.Sprintf("missing closing curly brace for mapscripts '%s'", statement.Name.Value))
+		}
 		if p.curToken.Type != token.IDENT {
 			return nil, nil, NewParseError(p.curToken, fmt.Sprintf("expected map script type, but got '%s' instead", p.curToken.Literal))
 		}
@@ -1224,21 +1234,40 @@ func (p *Parser) parseMapscriptsStatement() (*ast.MapScriptsStatement, *impData,
 			})
 			p.nextToken()
 		} else if p.curToken.Type == token.LBRACKET {
+			bracketToken := p.curToken
 			tableEntries := []ast.TableMapScriptEntry{}
 			p.nextToken()
 			i := 0
 			for p.curToken.Type != token.RBRACKET {
+				missingBracketErr := NewParseError(bracketToken, fmt.Sprintf("missing closing square bracket for map script table '%s'", mapScriptTypeToken.Literal))
+				if p.curToken.Type == token.RBRACE || p.curToken.Type == token.EOF || startsTopLevelStatement(p.curToken.Type) {
+					return nil, nil, missingBracketErr
+				}
 				var sb strings.Builder
 				startToken := p.curToken
+				numConditionTokens := 0
 				for p.curToken.Type != token.COMMA {
+					// The condition can't contain any of these tokens, so stop here.
+					switch p.curToken.Type {
+					case token.COLON, token.LBRACE:
+						if numConditionTokens == 1 {
+							// A lone identifier followed by ':' or '{' is the start of the
+							// next map script, which means this table was never closed.
+							return nil, nil, missingBracketErr
+						}
+						return nil, nil, NewParseError(startToken, "missing ',' to specify map script table entry comparison value")
+					case token.RBRACKET, token.RBRACE, token.EOF:
+						return nil, nil, NewParseError(startToken, "missing ',' to specify map script table entry comparison value")
+					}
+					if startsTopLevelStatement(p.curToken.Type) {
+						return nil, nil, NewParseError(startToken, "missing ',' to specify map script table entry comparison value")
+					}
 					if sb.Len() != 0 {
 						sb.WriteByte(' ')
 					}
 					sb.WriteString(p.tryReplaceWithConstant(p.curToken.Literal))
+					numConditionTokens++
 					p.nextToken()
-					if p.curToken.Type == token.EOF {
-						return nil, nil, NewParseError(startToken, "missing ',' to specify map script table entry comparison value")
-					}
 				}
 				conditionValue := sb.String()
 				if len(conditionValue) == 0 {
@@ -1248,14 +1277,18 @@ func (p *Parser) parseMapscriptsStatement() (*ast.MapScriptsStatement, *impData,
 				endToken := p.curToken
 				sb.Reset()
 				for p.curToken.Type != token.COLON && p.curToken.Type != token.LBRACE {
+					switch p.curToken.Type {
+					case token.COMMA, token.RBRACKET, token.RBRACE, token.EOF:
+						return nil, nil, NewRangeParseError(startToken, endToken, "missing ':' or '{' to specify map script table entry")
+					}
+					if startsTopLevelStatement(p.curToken.Type) {
+						return nil, nil, NewRangeParseError(startToken, endToken, "missing ':' or '{' to specify map script table entry")
+					}
 					if sb.Len() != 0 {
 						sb.WriteByte(' ')
 					}
 					sb.WriteString(p.tryReplaceWithConstant(p.curToken.Literal))
 					p.nextToken()
-					if p.curToken.Type == token.EOF {
-						return nil, nil, NewRangeParseError(startToken, endToken, "missing ':' or '{' to specify map script table entry")
-					}
 				}
 				comparisonValue := sb.String()
 				if len(comparisonValue) == 0 {
