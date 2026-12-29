@@ -1,0 +1,13 @@
+
+mapscripts MyMapScripts {
+	SOME_TYPE [
+		VAR_TEMP, 1: Foo
+	OTHER_TYPE: Bar
+}
+script Next {
+	setvar(VAR_TEMP, 2)
+	switch (var(VAR_TEMP)) {
+	case 2:
+		end
+	}
+}

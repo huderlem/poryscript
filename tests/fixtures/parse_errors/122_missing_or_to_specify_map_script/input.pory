@@ -1,0 +1,7 @@
+
+mapscripts MyMapScripts {
+	SOME_TYPE [
+		VAR_TEMP, 1
+		VAR_TEMP, 2: Foo
+	]
+}

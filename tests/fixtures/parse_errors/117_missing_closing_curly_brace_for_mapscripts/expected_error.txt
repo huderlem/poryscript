@@ -1,0 +1,7 @@
+message=missing closing curly brace for mapscripts 'MyMapScripts'
+line_start=2
+line_end=2
+char_start=24
+char_end=25
+utf8_char_start=24
+utf8_char_end=25

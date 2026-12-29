@@ -1,0 +1,6 @@
+
+mapscripts MyMapScripts {
+	SOME_TYPE: Foo
+local script Next {
+	end
+}

@@ -43,6 +43,13 @@ static const std::map<Type, bool> topLevelTokens = {
     {CONST, true},
 };
 
+// startsTopLevelStatement reports whether the token can begin a new top-level
+// statement.
+static bool startsTopLevelStatement(Type t)
+{
+    return topLevelTokens.count(t) > 0 || t == LOCAL || t == GLOBAL;
+}
+
 void impData::add(impData&& other)
 {
     texts.insert(texts.end(), std::make_move_iterator(other.texts.begin()), std::make_move_iterator(other.texts.end()));
@@ -1081,9 +1088,13 @@ std::tuple<std::unique_ptr<MapScriptsStatement>, impData> Parser::parseMapscript
     if (std::optional<ParseError> err = expectPeek(LBRACE)) {
         throw NewRangeParseError(mapscriptsToken, peekToken, fmtSprintf("missing opening curly brace for mapscripts '%s'", statement->Name.Value));
     }
+    Token braceToken = curToken;
     nextToken();
 
     while (curToken.Type != RBRACE) {
+        if (curToken.Type == EOF_TOKEN || startsTopLevelStatement(curToken.Type)) {
+            throw NewParseError(braceToken, fmtSprintf("missing closing curly brace for mapscripts '%s'", statement->Name.Value));
+        }
         if (curToken.Type != IDENT) {
             throw NewParseError(curToken, fmtSprintf("expected map script type, but got '%s' instead", curToken.Literal));
         }
@@ -1115,21 +1126,36 @@ std::tuple<std::unique_ptr<MapScriptsStatement>, impData> Parser::parseMapscript
             statement->MapScripts.push_back(std::move(newMapScript));
             nextToken();
         } else if (curToken.Type == LBRACKET) {
+            Token bracketToken = curToken;
             std::vector<TableMapScriptEntry> tableEntries;
             nextToken();
             int i = 0;
             while (curToken.Type != RBRACKET) {
+                if (curToken.Type == RBRACE || curToken.Type == EOF_TOKEN || startsTopLevelStatement(curToken.Type)) {
+                    throw NewParseError(bracketToken, fmtSprintf("missing closing square bracket for map script table '%s'", mapScriptTypeToken.Literal));
+                }
                 std::string sb;
                 Token startToken = curToken;
+                int numConditionTokens = 0;
                 while (curToken.Type != COMMA) {
+                    // The condition can't contain any of these tokens, so stop here.
+                    if (curToken.Type == COLON || curToken.Type == LBRACE) {
+                        if (numConditionTokens == 1) {
+                            // A lone identifier followed by ':' or '{' is the start of the
+                            // next map script, which means this table was never closed.
+                            throw NewParseError(bracketToken, fmtSprintf("missing closing square bracket for map script table '%s'", mapScriptTypeToken.Literal));
+                        }
+                        throw NewParseError(startToken, "missing ',' to specify map script table entry comparison value");
+                    }
+                    if (curToken.Type == RBRACKET || curToken.Type == RBRACE || curToken.Type == EOF_TOKEN || startsTopLevelStatement(curToken.Type)) {
+                        throw NewParseError(startToken, "missing ',' to specify map script table entry comparison value");
+                    }
                     if (!sb.empty()) {
                         sb += ' ';
                     }
                     sb += tryReplaceWithConstant(curToken.Literal);
+                    numConditionTokens++;
                     nextToken();
-                    if (curToken.Type == EOF_TOKEN) {
-                        throw NewParseError(startToken, "missing ',' to specify map script table entry comparison value");
-                    }
                 }
                 std::string conditionValue = sb;
                 if (conditionValue.empty()) {
@@ -1139,14 +1165,14 @@ std::tuple<std::unique_ptr<MapScriptsStatement>, impData> Parser::parseMapscript
                 Token endToken = curToken;
                 sb.clear();
                 while (curToken.Type != COLON && curToken.Type != LBRACE) {
+                    if (curToken.Type == COMMA || curToken.Type == RBRACKET || curToken.Type == RBRACE || curToken.Type == EOF_TOKEN || startsTopLevelStatement(curToken.Type)) {
+                        throw NewRangeParseError(startToken, endToken, "missing ':' or '{' to specify map script table entry");
+                    }
                     if (!sb.empty()) {
                         sb += ' ';
                     }
                     sb += tryReplaceWithConstant(curToken.Literal);
                     nextToken();
-                    if (curToken.Type == EOF_TOKEN) {
-                        throw NewRangeParseError(startToken, endToken, "missing ':' or '{' to specify map script table entry");
-                    }
                 }
                 std::string comparisonValue = sb;
                 if (comparisonValue.empty()) {

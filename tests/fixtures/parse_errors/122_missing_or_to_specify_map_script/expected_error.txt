@@ -1,0 +1,7 @@
+message=missing ':' or '{' to specify map script table entry
+line_start=4
+line_end=4
+char_start=2
+char_end=13
+utf8_char_start=2
+utf8_char_end=13
